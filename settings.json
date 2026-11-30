@@ -127,7 +127,7 @@
           }
         ],
         "result": "MIN(R:V)",
-        "activity": "BD",
+        "activity": "会员日BD",
         "minDays": 1,
         "maxDays": 14,
         "cooldown": 21,
@@ -169,7 +169,7 @@
           }
         ],
         "result": "MIN(Y:AC)",
-        "activity": "PED",
+        "activity": "会员日PED",
         "minDays": 1,
         "maxDays": 30,
         "cooldown": 0,
