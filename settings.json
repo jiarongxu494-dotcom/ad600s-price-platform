@@ -7,19 +7,395 @@
     "referenceScope": "with-plans",
     "overrides": {
       "D": "189.99",
-      "F": "239.99"
+      "G": "239.99"
     },
     "labels": {},
     "formulas": {},
+    "products": {
+      "B0CTHJW813": {
+        "asin": "B0CTHJW813",
+        "name": "AD600S",
+        "site": "US",
+        "currency": "USD",
+        "timezone": "America/Los_Angeles",
+        "archived": false
+      },
+      "B09KZTYD18": {
+        "asin": "B09KZTYD18",
+        "name": "AD600S",
+        "site": "US",
+        "currency": "USD",
+        "timezone": "America/Los_Angeles",
+        "archived": false
+      }
+    },
+    "rules": [
+      {
+        "id": "bd",
+        "name": "平日 BD",
+        "scope": "平日活动规则",
+        "out": "K",
+        "rules": [
+          {
+            "id": "H",
+            "label": "参考价打9折",
+            "formula": "B*0.9"
+          },
+          {
+            "id": "I",
+            "label": "Was Price减0.01",
+            "formula": "C-0.01"
+          },
+          {
+            "id": "J",
+            "label": "近30天最低价",
+            "formula": "D"
+          }
+        ],
+        "result": "MIN(H:J)",
+        "activity": "BD",
+        "minDays": 1,
+        "maxDays": 14,
+        "cooldown": 21,
+        "leadHours": 24,
+        "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
+        "updatedAt": "2026-11-27",
+        "year": null
+      },
+      {
+        "id": "ped",
+        "name": "平日 PED",
+        "scope": "平日会员价格折扣规则",
+        "out": "P",
+        "rules": [
+          {
+            "id": "M",
+            "label": "参考价打9.5折",
+            "formula": "B*0.95"
+          },
+          {
+            "id": "N",
+            "label": "近30天最低价的95%",
+            "formula": "D*0.95"
+          },
+          {
+            "id": "O",
+            "label": "非Prime价格的95%",
+            "formula": "G*0.95"
+          }
+        ],
+        "result": "MIN(M:O)",
+        "activity": "PED",
+        "minDays": 1,
+        "maxDays": 30,
+        "cooldown": 0,
+        "leadHours": 6,
+        "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
+        "updatedAt": "2026-11-27",
+        "year": null
+      },
+      {
+        "id": "prime-bd",
+        "name": "2026会员日 BD",
+        "scope": "附件中的2026会员日规则",
+        "out": "W",
+        "rules": [
+          {
+            "id": "R",
+            "label": "参考价打85折",
+            "formula": "B*0.85"
+          },
+          {
+            "id": "S",
+            "label": "Was Price的95%",
+            "formula": "C*0.95"
+          },
+          {
+            "id": "T",
+            "label": "近30天最低价的95%",
+            "formula": "D*0.95"
+          },
+          {
+            "id": "U",
+            "label": "近60天最低价",
+            "formula": "E"
+          },
+          {
+            "id": "V",
+            "label": "非Prime的95%或减15",
+            "formula": "MIN(G*0.95,G-15)"
+          }
+        ],
+        "result": "MIN(R:V)",
+        "activity": "BD",
+        "minDays": 1,
+        "maxDays": 14,
+        "cooldown": 21,
+        "leadHours": 24,
+        "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
+        "updatedAt": "2026-11-27",
+        "year": 2026
+      },
+      {
+        "id": "prime-ped",
+        "name": "2026会员日 PED",
+        "scope": "附件中的2026会员日规则",
+        "out": "AD",
+        "rules": [
+          {
+            "id": "Y",
+            "label": "参考价打85折",
+            "formula": "B*0.85"
+          },
+          {
+            "id": "Z",
+            "label": "近30天最低价（不含促销）的95%",
+            "formula": "F*0.95"
+          },
+          {
+            "id": "AA",
+            "label": "Was Price的95%",
+            "formula": "C*0.95"
+          },
+          {
+            "id": "AB",
+            "label": "近60天最低价",
+            "formula": "E"
+          },
+          {
+            "id": "AC",
+            "label": "非Prime价格的8折",
+            "formula": "G*0.8"
+          }
+        ],
+        "result": "MIN(Y:AC)",
+        "activity": "PED",
+        "minDays": 1,
+        "maxDays": 30,
+        "cooldown": 0,
+        "leadHours": 6,
+        "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
+        "updatedAt": "2026-11-27",
+        "year": 2026
+      },
+      {
+        "id": "bf-bd",
+        "name": "2026黑五 BD",
+        "scope": "价格计算器附件公式 · 需后台核验",
+        "out": "AH",
+        "rules": [
+          {
+            "id": "AE",
+            "label": "参考价的85%",
+            "formula": "B*0.85"
+          },
+          {
+            "id": "AT",
+            "label": "Was Price的95%",
+            "formula": "C*0.95"
+          },
+          {
+            "id": "AF",
+            "label": "近30天最低价（含促销）的95%",
+            "formula": "D*0.95"
+          },
+          {
+            "id": "AG",
+            "label": "近60天最低价（含促销）",
+            "formula": "E"
+          }
+        ],
+        "result": "MIN(AE:AG,AT)",
+        "activity": "黑五BD",
+        "minDays": 1,
+        "maxDays": 14,
+        "cooldown": 21,
+        "leadHours": 24,
+        "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
+        "updatedAt": "2026-11-27",
+        "year": 2026
+      },
+      {
+        "id": "bf-ped",
+        "name": "2026黑五 PED",
+        "scope": "价格计算器附件公式 · 需后台核验",
+        "out": "AL",
+        "rules": [
+          {
+            "id": "AI",
+            "label": "参考价的85%",
+            "formula": "B*0.85"
+          },
+          {
+            "id": "AU",
+            "label": "Was Price的95%",
+            "formula": "C*0.95"
+          },
+          {
+            "id": "AJ",
+            "label": "近30天最低价（含促销）的95%",
+            "formula": "D*0.95"
+          },
+          {
+            "id": "AK",
+            "label": "近60天最低价（含促销）",
+            "formula": "E"
+          }
+        ],
+        "result": "MIN(AI:AK,AU)",
+        "activity": "黑五PED",
+        "minDays": 1,
+        "maxDays": 30,
+        "cooldown": 0,
+        "leadHours": 6,
+        "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
+        "updatedAt": "2026-11-27",
+        "year": 2026
+      },
+      {
+        "id": "bf-ld",
+        "name": "2026黑五 LD",
+        "scope": "价格计算器附件公式 · 需后台核验",
+        "out": "AQ",
+        "rules": [
+          {
+            "id": "AM",
+            "label": "参考价的80%",
+            "formula": "B*0.80"
+          },
+          {
+            "id": "AN",
+            "label": "Was Price的95%",
+            "formula": "C*0.95"
+          },
+          {
+            "id": "AO",
+            "label": "近30天最低价（含促销）的95%",
+            "formula": "D*0.95"
+          },
+          {
+            "id": "AP",
+            "label": "近60天最低价（含促销）",
+            "formula": "E"
+          }
+        ],
+        "result": "MIN(AM:AP)",
+        "activity": "黑五LD",
+        "minHours": 4,
+        "maxHours": 12,
+        "cooldown": 7,
+        "leadHours": 6,
+        "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
+        "updatedAt": "2026-11-27",
+        "year": 2026
+      },
+      {
+        "id": "coupon",
+        "name": "Coupon 券后价",
+        "scope": "价格计算器附件公式 · 需资格核验",
+        "out": "BA",
+        "rules": [
+          {
+            "id": "AY",
+            "label": "当前售价95%与Was95%较低值",
+            "formula": "MIN(G*0.95,C*0.95)"
+          },
+          {
+            "id": "AZ",
+            "label": "折扣下限（5%）",
+            "formula": "G*0.95"
+          }
+        ],
+        "result": "MIN(AY,AZ)",
+        "activity": "COUPON",
+        "minDays": 1,
+        "maxDays": 90,
+        "cooldown": 0,
+        "leadHours": 6,
+        "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
+        "updatedAt": "2026-11-27",
+        "year": null
+      },
+      {
+        "id": "ld",
+        "name": "平日 LD",
+        "scope": "价格计算器附件公式 · 后台最高允许价另核验",
+        "out": "AX",
+        "rules": [
+          {
+            "id": "AV",
+            "label": "参考价的80%",
+            "formula": "B*0.80"
+          },
+          {
+            "id": "AW",
+            "label": "近30天最低价（含促销）",
+            "formula": "D"
+          }
+        ],
+        "result": "MIN(AV:AW)",
+        "activity": "LD",
+        "minHours": 4,
+        "maxHours": 12,
+        "cooldown": 7,
+        "leadHours": 6,
+        "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
+        "updatedAt": "2026-11-27",
+        "year": null
+      }
+    ],
+    "extraInputs": [],
+    "ruleVersion": 2,
+    "legacyCalculator": {
+      "overrides": {
+        "D": "189.99",
+        "F": "239.99"
+      },
+      "labels": {},
+      "formulas": {},
+      "productSettings": {
+        "B0CTHJW813": {
+          "listPrice": 239.99,
+          "overrides": {
+            "D": "189.99",
+            "F": "239.99"
+          },
+          "labels": {},
+          "formulas": {}
+        }
+      }
+    },
     "productSettings": {
+      "B09KZTYD18": {
+        "listPrice": 235.99,
+        "overrides": {},
+        "labels": {},
+        "formulas": {},
+        "product": {
+          "asin": "B09KZTYD18",
+          "name": "AD600S",
+          "site": "US",
+          "currency": "USD",
+          "timezone": "America/Los_Angeles",
+          "archived": false
+        }
+      },
       "B0CTHJW813": {
         "listPrice": 239.99,
         "overrides": {
           "D": "189.99",
-          "F": "239.99"
+          "G": "239.99"
         },
         "labels": {},
-        "formulas": {}
+        "formulas": {},
+        "product": {
+          "asin": "B0CTHJW813",
+          "name": "AD600S",
+          "site": "US",
+          "currency": "USD",
+          "timezone": "America/Los_Angeles",
+          "archived": false
+        }
       }
     }
   }
