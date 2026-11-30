@@ -544,6 +544,8 @@ function reorderStageDates(rows,events,config,start,end){
 }
 function activitySegments(rows,start,end){const daily=plannerDaily(rows,end).filter(r=>r.date>=start&&isPromotion(r)),groups=[];for(const row of daily){const label=activityIdentity(row),price=parseMoney(row.price),status=recordStatus(row),last=groups.at(-1);if(last&&last.label===label&&last.price===price&&last.status===status&&addDays(last.end,1)===row.date){last.end=row.date;last.rows.push(row);}else groups.push({start:row.date,end:row.date,label,price,status,rows:[row]});}return groups;}
 function overlappingActivities(left,right){const result=[];for(const a of left)for(const b of right){const start=a.start>b.start?a.start:b.start,end=a.end<b.end?a.end:b.end;if(start<=end)result.push({start,end,days:daysBetween(start,end)+1,left:a,right:b});}return result.sort((a,b)=>a.start.localeCompare(b.start));}
+function multiActivityOverlaps(groups){const entries=[...groups],result=[];for(let i=0;i<entries.length;i++)for(let j=i+1;j<entries.length;j++)for(const overlap of overlappingActivities(entries[i][1],entries[j][1]))result.push({...overlap,leftAsin:entries[i][0],rightAsin:entries[j][0]});return result.sort((a,b)=>a.start.localeCompare(b.start)||a.leftAsin.localeCompare(b.leftAsin)||a.rightAsin.localeCompare(b.rightAsin));}
+function datePresetRange(key,today=TODAY){const first=today.slice(0,7)+'-01';if(key==='quick-this')return datePresetRange(today.slice(0,7),today);if(key==='quick-last')return datePresetRange(addDays(first,-1).slice(0,7),today);if(key==='quick-30'||key==='quick-90')return {start:addDays(today,1-Number(key.slice(6))),end:today};if(/^\d{4}-(0[1-9]|1[0-2])$/.test(key)){const [year,month]=key.split('-').map(Number),next=month===12?`${year+1}-01-01`:`${year}-${String(month+1).padStart(2,'0')}-01`;return {start:key+'-01',end:addDays(next,-1)};}return null;}
 function planPreview(rows,asin,events){const additions=[],updates=[],protectedRows=[],blocked=[];for(const e of events.filter(e=>e.selected!==false)){if(!e.ok||!parseMoney(e.price)){blocked.push(e);continue;}for(let date=e.start;date<=e.end;date=addDays(date,1)){const same=rows.filter(r=>rowAsin(r)===asin&&r.date===date),actual=same.find(r=>recordStatus(r)==='actual');if(actual){protectedRows.push(actual);continue;}const plan=same.find(r=>recordStatus(r)==='plan');const after={asin,date,month:date.slice(0,7),price:e.price,list:e.inputs.G,eventPrice:e.type==='平销'?null:e.price,type:e.type,event:e.type==='平销'?'':e.type,note:recordNoteText('plan',(e.rule?.name||'活动规划')+' '+e.id+(e.type.includes('LD')?'；时段 '+e.startTime+' / '+e.hours+'小时':''))};if(plan)updates.push({before:plan,after,removeIds:same.filter(r=>r.id!==plan.id&&recordStatus(r)==='plan').map(r=>r.id)});else additions.push(after);}}return {additions,updates,protectedRows,blocked};}
 function batchRecordChanges(rows,ids,asin,changes,today=TODAY){
   const selected=rows.filter(r=>rowAsin(r)===asin&&ids.includes(r.id));if(!selected.length)throw Error('请先选择要修改的记录。');
@@ -955,7 +957,7 @@ async function openCopyStore(){
 }
 
 const DEFAULT_CONFIG={"owner":"jiarongxu494-dotcom","repo":"ad600s-price-platform","branch":"main"};
-const UI_KEYS=['page','month','start','end','status','view','pageIndex','scenario','editRules','density','anchor','anchorAuto','trialOverrides','activeAsin','selectedAsins','activityFilter','trialOverridesByAsin','compareAsins','compareStart','compareEnd','compareStatus','compareMode','rangePreset','scheduleTab','plannerMode'];
+const UI_KEYS=['page','month','start','end','status','view','pageIndex','scenario','editRules','density','anchor','anchorAuto','trialOverrides','activeAsin','selectedAsins','activityFilter','trialOverridesByAsin','compareAsins','comparePreset','compareStart','compareEnd','compareStatus','compareMode','rangePreset','scheduleTab','plannerMode'];
 let maintenance=false;
 const repoConfigKey='ad600s-csv-repo:'+location.pathname.replace(/\/index\.html$/,'/');
 let config={...DEFAULT_CONFIG};
@@ -1820,7 +1822,7 @@ const preBatchRecords=renderRecords;renderRecords=function(){
   let bar=$('pw-batch-toolbar');if(!bar){$('pw-records').insertAdjacentHTML('beforebegin','<div id="pw-batch-toolbar" class="pw-batch-toolbar"></div>');bar=$('pw-batch-toolbar');}
   bar.hidden=state.view!=='table'||!maintenance;
   bar.innerHTML=`<span>已选 <b>${batchSelection.size}</b> 天</span>${xButton('选择筛选内全部','batch-select-all')}${xButton('取消选择','batch-clear')}${xButton('批量修改','batch-edit',true)}${batchUndo?xButton('撤销上次批量修改','batch-undo'):''}`;
-  $('pw-records').querySelectorAll('tr[data-record]').forEach(tr=>{const id=tr.dataset.record,td=document.createElement('td');td.innerHTML=`<input type="checkbox" data-batch-record="${escapeHtml(id)}" aria-label="选择 ${escapeHtml(tr.cells[0].textContent)}" ${batchSelection.has(id)?'checked':''} ${!maintenance?'disabled':''}>`;tr.prepend(td);const row=allRows().find(r=>r.id===id),typeCell=tr.cells[5];if(row&&typeCell)typeCell.innerHTML=`<select data-batch-type="${escapeHtml(id)}" aria-label="${row.date} 价格类型" ${!maintenance?'disabled':''}>${PROMO_TYPES.map(t=>option(t,t,row.type)).join('')}</select>`;});
+  $('pw-records').querySelectorAll('tr[data-record]').forEach(tr=>{const id=tr.dataset.record,td=document.createElement('td');td.innerHTML=`<input type="checkbox" data-batch-record="${escapeHtml(id)}" aria-label="选择 ${escapeHtml(tr.cells[0].textContent)}" ${batchSelection.has(id)?'checked':''} ${!maintenance?'disabled':''}>`;tr.prepend(td);const row=allRows().find(r=>r.id===id),typeCell=tr.cells[6];if(row&&typeCell)typeCell.innerHTML=`<select data-batch-type="${escapeHtml(id)}" aria-label="${row.date} 价格类型" ${!maintenance?'disabled':''}>${PROMO_TYPES.map(t=>option(t,t,row.type)).join('')}</select>`;});
   const head=$('pw-records').querySelector('thead tr');if(head)head.insertAdjacentHTML('afterbegin',`<th><input type="checkbox" id="pw-batch-page" aria-label="选择当前页" ${!maintenance?'disabled':''}></th>`);
   const page=$('pw-batch-page'),boxes=[...$('pw-records').querySelectorAll('[data-batch-record]')];if(page){page.checked=boxes.length>0&&boxes.every(x=>x.checked);page.indeterminate=boxes.some(x=>x.checked)&&!page.checked;}
 };
@@ -2080,6 +2082,47 @@ root.addEventListener('drop',e=>{const row=e.target.closest('[data-stage-row]');
 root.addEventListener('dragend',()=>{draggedStage=null;root.querySelectorAll('.is-dragging').forEach(r=>r.classList.remove('is-dragging'));});
 $('pw-stage-popup').addEventListener('click',e=>{if(e.target===$('pw-stage-popup'))closeX('pw-stage-popup');});
 document.addEventListener('click',e=>{const d=root.querySelector('.pw-rule-multiselect');if(d&&!d.contains(e.target))d.open=false;});
+
+// Annotated comparison revision: independent compact lanes for any selected ASINs.
+const annotatedControls=renderPortfolioControls;
+renderPortfolioControls=function(){annotatedControls();const anchor=root.querySelector('.pw-anchor');(state.page==='schedule'?root.querySelector('.pw-global-filters'):root.querySelector('.pw-title-row')).append(anchor);};
+let activityTipItems=new Map();
+function comparisonPresetOptions(){
+  const months=[...new Set([...allRows().map(r=>r.date.slice(0,7)),state.compareStart?.slice(0,7)].filter(Boolean))].sort();
+  return [['quick-this','本月'],['quick-last','上月'],['quick-30','近30天'],['quick-90','近90天'],...months.map(m=>[m,m.slice(0,4)+'年'+Number(m.slice(5))+'月']),['custom','自选日期区间']].map(([key,label])=>option(key,label,state.comparePreset)).join('');
+}
+function chooseComparisonRange(key){
+  const range=datePresetRange(key,TODAY);state.comparePreset=key;if(range){state.compareStart=range.start;state.compareEnd=range.end;}renderComparison();persist();
+}
+renderComparison=function(){
+  state.compareStart||=currentRange().start;state.compareEnd||=currentRange().end;state.compareStatus||='all';state.compareMode||='amount';
+  if(!state.comparePreset){const month=state.compareStart.slice(0,7),range=datePresetRange(month,TODAY);state.comparePreset=range?.start===state.compareStart&&range.end===state.compareEnd?month:'custom';}
+  const available=productAsins(state),fallback=[state.activeAsin,...available.filter(a=>a!==state.activeAsin)].slice(0,2);
+  state.compareAsins=[...new Set((state.compareAsins||fallback).filter(a=>available.includes(a)))];if(!state.compareAsins.length)state.compareAsins=[state.activeAsin];
+  const products=available.filter(a=>!state.products[a]?.archived||state.compareAsins.includes(a)),custom=state.comparePreset==='custom';
+  $('pw-compare').innerHTML=`<section class="pw-panel pw-x-panel pw-compare-controls"><div class="pw-compare-filters"><div class="pw-compare-product-field"><span>ASIN（可多选）</span><details class="pw-asins-dropdown"><summary id="pw-c-asins-summary">${escapeHtml(comparisonSummary())}</summary><div class="pw-asins-dropdown-menu">${products.map(a=>`<label style="--series-color:${seriesColor(a)}"><input type="checkbox" data-x-compare="${a}" ${state.compareAsins.includes(a)?'checked':''}><i></i><span>${escapeHtml(productName(a))}</span><small>${a}</small></label>`).join('')}</div></details></div>${xLabel('查看日期',xSelect('pw-c-preset',comparisonPresetOptions()))}${xLabel('记录范围',xSelect('pw-c-status',Object.entries({all:'实际 + 计划',actual:'仅实际',plan:'仅计划'}).map(([key,label])=>option(key,label,state.compareStatus)).join('')))}<div id="pw-c-custom-range" class="pw-compare-custom-range" ${custom?'':'hidden'}>${xLabel('开始日期',xInput('pw-c-start',state.compareStart,'date'))}${xLabel('结束日期',xInput('pw-c-end',state.compareEnd,'date'))}</div><span class="pw-compare-range-caption" ${custom?'hidden':''}>${dateText(state.compareStart)} – ${dateText(state.compareEnd)}</span></div></section><section class="pw-panel pw-x-panel pw-activity-compare-panel"><div class="pw-panel-head"><h2>活动安排</h2><span class="pw-small">虚线为计划 · 红色为重叠区间 · 悬浮查看详情</span></div><div id="pw-separated-lanes"></div><h3 id="pw-overlap-title"></h3><div id="pw-overlap-table"></div></section><details class="pw-panel pw-price-chart-fold"><summary>价格走势（按需展开）</summary><div class="pw-x-fields">${xLabel('价格口径',xSelect('pw-c-mode',option('amount','金额（USD）',state.compareMode)+option('relative','相对首日涨跌 %',state.compareMode)))}</div><div class="pw-x-chart-wrap"><div id="pw-c-chart" class="pw-x-compare-chart"></div><div id="pw-c-tooltip" class="pw-x-chart-tooltip" hidden></div></div><div id="pw-c-hover" class="pw-x-hover"></div><div id="pw-c-activities" hidden></div></details>`;
+  drawComparison();$('pw-compare').querySelector('.pw-price-chart-fold').addEventListener('toggle',()=>{if($('pw-compare').querySelector('.pw-price-chart-fold').open)drawComparison();});
+};
+drawComparison=function(){hideActivityTip();priceChartComparison();drawActivityComparison();};
+function contiguousComparisonRanges(items){const ranges=[];for(const item of [...items].sort((a,b)=>a.start.localeCompare(b.start))){const last=ranges.at(-1);if(last&&item.start<=addDays(last.end,1)){if(item.end>last.end)last.end=item.end;}else ranges.push({start:item.start,end:item.end});}return ranges;}
+function drawActivityComparison(){
+  const start=state.compareStart,end=state.compareEnd,box=$('pw-separated-lanes');if(!box)return;activityTipItems.clear();
+  if(!validDate(start)||!validDate(end)||start>end||daysBetween(start,end)>1095){box.innerHTML='<div class="pw-empty">请选择有效日期区间（最多3年）</div>';$('pw-overlap-title').textContent='';$('pw-overlap-table').innerHTML='';return;}
+  const data=comparisonData(),ids=state.compareAsins,groups=new Map(ids.map(id=>[id,activitySegments(data.get(id)||[],start,end)])),overlaps=multiActivityOverlaps(groups),ranges=contiguousComparisonRanges(overlaps),total=daysBetween(start,end)+1,overlapDays=ranges.reduce((n,r)=>n+daysBetween(r.start,r.end)+1,0),pos=d=>daysBetween(start,d)/total*100,width=(s,e)=>(daysBetween(s,e)+1)/total*100;
+  box.innerHTML=ids.map((id,i)=>{const segments=groups.get(id),ownRanges=contiguousComparisonRanges(overlaps.filter(o=>o.leftAsin===id||o.rightAsin===id));return `<article class="pw-independent-lane pw-compact-lane" data-compare-asin="${id}" style="--series-color:${seriesColor(id)}"><header><strong>${escapeHtml(productName(id))}</strong><span>${id}</span><small>${segments.length} 个活动区间</small></header><div class="pw-lane-date-axis">${[0,.25,.5,.75,1].map((v,k)=>`<span style="left:${v*100}%;transform:translateX(${k===0?0:k===4?-100:-50}%)">${dateText(addDays(start,Math.round((total-1)*v)))}</span>`).join('')}</div><div class="pw-lane-surface">${ownRanges.map(o=>`<div class="pw-overlap-shade" style="left:${pos(o.start)}%;width:${width(o.start,o.end)}%"></div>`).join('')}${segments.map((g,n)=>{const key=id+'-'+n;activityTipItems.set(key,{...g,asin:id});return `<div class="pw-independent-event" style="left:${pos(g.start)}%;width:${width(g.start,g.end)}%"><button type="button" data-edit="${escapeHtml(g.rows[0].id)}" data-comp-event="${key}" data-activity="${activityKey(g.rows[0])}" class="${g.status}" aria-label="${escapeHtml(productName(id)+' '+g.label+' '+g.start+'至'+g.end+' '+money(g.price)+' '+statusLabels[g.status])}">${escapeHtml(g.label)}</button><small>${money(g.price)}</small></div>`;}).join('')}${!segments.length?'<p class="pw-empty">本区间没有促销活动</p>':''}</div></article>`;}).join('');
+  $('pw-overlap-title').textContent=`重叠明细 · ${overlapDays} 天`;
+  const participant=(asin,event)=>`<strong>${escapeHtml(productName(asin))}</strong><small>${asin} · ${statusLabels[event.status]}</small><span>${escapeHtml(event.label)} <b>${money(event.price)}</b></span>`;
+  $('pw-overlap-table').innerHTML=overlaps.length?`<div class="pw-table-wrap"><table class="pw-overlap-table"><thead><tr><th>重叠区间</th><th>产品 / 活动 / 价格</th><th>产品 / 活动 / 价格</th><th>天数</th></tr></thead><tbody>${overlaps.map(o=>`<tr><td>${dateText(o.start)} – ${dateText(o.end)}</td><td>${participant(o.leftAsin,o.left)}</td><td>${participant(o.rightAsin,o.right)}</td><td><b>${o.days}</b></td></tr>`).join('')}</tbody></table></div>`:`<div class="pw-empty">${ids.length<2?'请再选择一个ASIN查看活动重叠。':'本区间没有促销重叠。'}</div>`;
+}
+root.insertAdjacentHTML('beforeend','<div id="pw-activity-tooltip" class="pw-activity-tooltip" role="tooltip" hidden></div>');
+function hideActivityTip(){const tip=$('pw-activity-tooltip');if(tip)tip.hidden=true;}
+function showActivityTip(button,x,y){const item=activityTipItems.get(button.dataset.compEvent);if(!item)return;const tip=$('pw-activity-tooltip');tip.innerHTML=`<strong>${escapeHtml(productName(item.asin))} · ${escapeHtml(item.label)}</strong><span>${item.asin}</span><div>${dateText(item.start)} – ${dateText(item.end)}</div><div><b>${money(item.price)}</b> · ${daysBetween(item.start,item.end)+1} 天 · ${statusLabels[item.status]}</div>`;tip.hidden=false;const bounds=button.getBoundingClientRect(),px=x??bounds.left,py=y??bounds.bottom;tip.style.left=Math.max(8,Math.min(px+12,innerWidth-tip.offsetWidth-8))+'px';tip.style.top=Math.max(8,Math.min(py+12,innerHeight-tip.offsetHeight-8))+'px';}
+root.addEventListener('pointermove',e=>{const button=e.target.closest('[data-comp-event]');if(button)showActivityTip(button,e.clientX,e.clientY);else hideActivityTip();});
+root.addEventListener('pointerout',e=>{if(e.target.closest('[data-comp-event]')&&!e.relatedTarget?.closest?.('[data-comp-event]'))hideActivityTip();});
+root.addEventListener('focusin',e=>{const button=e.target.closest('[data-comp-event]');if(button)showActivityTip(button);});
+root.addEventListener('focusout',e=>{if(e.target.closest('[data-comp-event]'))hideActivityTip();});
+window.addEventListener('scroll',hideActivityTip,true);window.addEventListener('resize',hideActivityTip);
+root.addEventListener('change',e=>{if(e.target.id==='pw-c-preset')chooseComparisonRange(e.target.value);});
 
 renderAll();root.hidden=false;document.getElementById('pw-boot').hidden=true;renderSyncStatus();setSaveStatus(keepLocalView?'已载入本机保存的数据':online.mode==='offline'?'离线缓存数据':'共享CSV已载入');
 if(globalThis.ResizeObserver){let last=0;new ResizeObserver(entries=>{const width=entries[0].contentRect.width;if(Math.abs(width-last)>1){last=width;renderChart();}}).observe($('pw-chart'));}
@@ -2592,4 +2635,37 @@ window.addEventListener('beforeunload',event=>{if(maintenance&&editEpoch!==saved
 #ad600s-price-workspace #pw-calculator .pw-basis-panel .pw-panel-head .pw-small{font-size:.75rem;line-height:1.5}
 @media(max-width:1150px){#ad600s-price-workspace #pw-basis{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:700px){#ad600s-price-workspace #pw-basis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 8px;padding:0 12px 12px}#ad600s-price-workspace #pw-calculator .pw-basis-panel .pw-panel-head{flex-wrap:wrap}#ad600s-price-workspace .pw-anchor .pw-anchor-auto{grid-column:1!important}}
+
+/* Screenshot revisions: compact independent activity lanes and a shared filter layout. */
+#ad600s-price-workspace[data-page=schedule] .pw-global-filters{align-items:end;margin-bottom:32px}
+#ad600s-price-workspace[data-page=schedule] .pw-global-filters>.pw-anchor{position:relative;display:grid;grid-template-columns:minmax(0,1fr);width:150px;gap:5px}
+#ad600s-price-workspace[data-page=schedule] .pw-global-filters>.pw-anchor input{width:100%;min-height:38px}
+#ad600s-price-workspace[data-page=schedule] .pw-global-filters>.pw-anchor .pw-anchor-auto{position:absolute;top:100%;right:0;grid-column:auto!important;font-size:.73rem;line-height:1.4;margin-top:4px}
+#ad600s-price-workspace .pw-compare-filters{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
+#ad600s-price-workspace .pw-compare-filters>label{width:155px;flex:none;display:grid;gap:5px}
+#ad600s-price-workspace .pw-compare-product-field{width:300px;max-width:100%;min-width:0;display:grid;gap:5px;font-size:.82rem}
+#ad600s-price-workspace .pw-compare-product-field .pw-asins-dropdown{display:block;margin:0;width:100%;min-width:0}
+#ad600s-price-workspace .pw-compare-product-field .pw-asins-dropdown>summary{width:100%;max-width:none;min-height:38px;padding:8px 12px;font-size:.85rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ad600s-price-workspace .pw-compare-product-field .pw-asins-dropdown-menu{width:360px;max-width:calc(100vw - 110px);left:0;right:auto}
+#ad600s-price-workspace .pw-compare-custom-range{display:flex;gap:10px;min-width:0}
+#ad600s-price-workspace .pw-compare-custom-range label{display:grid;gap:5px;font-size:.82rem;width:155px;min-width:0}
+#ad600s-price-workspace .pw-compare-range-caption{font-size:.78rem;color:var(--pw-muted);padding:10px 0}
+#ad600s-price-workspace .pw-activity-compare-panel>.pw-panel-head{padding:0 0 4px}
+#ad600s-price-workspace #pw-separated-lanes{gap:10px;margin:12px 0 16px}
+#ad600s-price-workspace .pw-compact-lane{padding:11px 14px}
+#ad600s-price-workspace .pw-compact-lane header strong{font-size:.94rem}
+#ad600s-price-workspace .pw-compact-lane header small{font-size:.74rem}
+#ad600s-price-workspace .pw-compact-lane .pw-lane-date-axis{height:20px;margin-top:12px}
+#ad600s-price-workspace .pw-compact-lane .pw-lane-surface{height:55px}
+#ad600s-price-workspace .pw-compact-lane .pw-independent-event{top:6px;min-width:6px}
+#ad600s-price-workspace .pw-compact-lane .pw-independent-event button{height:23px;font-size:.72rem;padding:2px 5px;min-width:6px}
+#ad600s-price-workspace .pw-compact-lane .pw-independent-event>small{font-size:.68rem;line-height:1.4;margin-top:2px;min-height:0;font-weight:600}
+#ad600s-price-workspace .pw-compact-lane .pw-empty{padding:13px 8px;font-size:.8rem}
+#ad600s-price-workspace .pw-activity-tooltip{position:fixed;z-index:1000;max-width:min(320px,calc(100vw - 16px));padding:12px 14px;border-radius:8px;box-shadow:0 10px 30px #13243e40;background:#17243d;color:#fff;font-size:.82rem;line-height:1.65;pointer-events:none}
+#ad600s-price-workspace .pw-activity-tooltip>strong{display:block;font-weight:750;border-bottom:1px solid #ffffff33;padding-bottom:5px;margin-bottom:4px}
+#ad600s-price-workspace .pw-activity-tooltip>span{display:block;font-size:.72rem;color:#c6d3ef}
+#ad600s-price-workspace .pw-activity-tooltip b{font-weight:800;font-size:.95rem}
+#ad600s-price-workspace .pw-overlap-table td>strong,#ad600s-price-workspace .pw-overlap-table td>span{display:block}
+#ad600s-price-workspace .pw-overlap-table td>small{margin:2px 0 4px}
+@media(max-width:700px){#ad600s-price-workspace .pw-compare-product-field{width:100%}#ad600s-price-workspace .pw-compare-filters>label{width:calc(50% - 6px)}#ad600s-price-workspace .pw-compare-custom-range{width:100%}#ad600s-price-workspace .pw-compare-custom-range label{width:calc(50% - 5px)}#ad600s-price-workspace .pw-compact-lane{padding:10px}#ad600s-price-workspace .pw-activity-compare-panel>.pw-panel-head{flex-wrap:wrap;gap:5px}#ad600s-price-workspace .pw-activity-compare-panel .pw-panel-head .pw-small{font-size:.7rem}#ad600s-price-workspace[data-page=schedule] .pw-global-filters>.pw-anchor{min-width:120px;width:150px}}
 </style></body></html>
