@@ -22,7 +22,7 @@
       },
       "B09KZTYD18": {
         "asin": "B09KZTYD18",
-        "name": "AD600S",
+        "name": "主-AD600S",
         "site": "US",
         "currency": "USD",
         "timezone": "America/Los_Angeles",
@@ -373,7 +373,7 @@
         "formulas": {},
         "product": {
           "asin": "B09KZTYD18",
-          "name": "AD600S",
+          "name": "主-AD600S",
           "site": "US",
           "currency": "USD",
           "timezone": "America/Los_Angeles",
