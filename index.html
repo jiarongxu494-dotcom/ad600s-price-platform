@@ -484,9 +484,9 @@ function plainStageCheck(rows,event,config){
   if(price===null)checks.push(reference?'请设置当前ASIN的List Price':'请填写平销售价');
   const floor=parseMoney(config.floor);if(floor!==null&&price!==null&&price<floor)checks.push('计划价低于MAP价 '+floor.toFixed(2));
   if(rows.some(r=>r.date>=event.start&&r.date<=event.end&&recordStatus(r,config.today||TODAY)==='actual'))checks.push('区间包含实际记录');
-  const before=plannerDaily(rows,event.end).filter(r=>r.date>=addDays(event.end,-89)),matches=before.filter(r=>parseMoney(r.price)===parseMoney(config.listPrice)),same=new Set(matches.map(r=>r.date));
+  const before=plannerDaily(config.priceHistory||rows,event.end).filter(r=>r.date>=addDays(event.end,-89)),matches=before.filter(r=>parseMoney(r.price)===parseMoney(config.listPrice)),same=new Set(matches.map(r=>r.date));
   let gained=0;if(price!==null&&price===parseMoney(config.listPrice))for(let d=event.start;d<=event.end&&duration<=90;d=addDays(d,1))if(d>=addDays(event.end,-89)&&!same.has(d))gained++;
-  return {...event,type:'平销',rule,cap:reference?price:null,price,inputs:{B:parseMoney(config.listPrice),G:latestNonPrime(rows,addDays(event.start,-1))},calc:{resultFormula:reference?'List Price B':'手动平销售价',rules:[]},notes:[reference?`截至${event.end}的90天窗口，预计新增${gained}个匹配日期，合计${same.size+gained}/9天（${same.size+gained>=9?'达到':'未达到'}模拟匹配天数）；不保证平台资格。`:'按手动日常售价安排。'],referenceForecast:{before:same.size,gained,total:same.size+gained},interval:null,checks,ok:!checks.length};
+  return {...event,type:'平销',rule,cap:reference?price:null,price,inputs:{B:parseMoney(config.listPrice),G:latestNonPrime(config.priceHistory||rows,addDays(event.start,-1))},calc:{resultFormula:reference?'List Price B':'手动平销售价',rules:[]},notes:[reference?`截至${event.end}的90天窗口，预计新增${gained}个匹配日期，合计${same.size+gained}/9天（${same.size+gained>=9?'达到':'未达到'}模拟匹配天数）；不保证平台资格。`:'按手动日常售价安排。'],referenceForecast:{before:same.size,gained,total:same.size+gained},interval:null,checks,ok:!checks.length};
 }
 function plannerCheck(rows,event,config){
   if(PLANNING_ONLY_RULES.some(r=>r.id===event.ruleId))return plainStageCheck(rows,event,config);
@@ -505,7 +505,7 @@ function plannerCheck(rows,event,config){
   // US dates are business calendar dates. Lead-hour precision remains a backend check.
   if(daysBetween(today,start)*24<lead)checks.push('至少提前 '+lead+' 小时提报');
   const inWindow=(r,n)=>r.date>=addDays(start,-n)&&r.date<start;
-  const daily=plannerDaily(rows,cutoff),window=n=>daily.filter(r=>inWindow(r,n));
+  const daily=plannerDaily(config.priceHistory||rows,cutoff),window=n=>daily.filter(r=>inWindow(r,n));
   const min=arr=>arr.length?Math.min(...arr.map(r=>parseMoney(r.price))):null,w90=window(90),w30=window(30),w60=window(60),low30Days=w30.filter(r=>!isMajorPromotion(r)),low60Days=w60.filter(r=>!isMajorPromotion(r)),majorExcluded30=w30.filter(isMajorPromotion),majorExcluded60=w60.filter(isMajorPromotion);
   const median=arr=>{const p=arr.map(r=>parseMoney(r.price)).sort((a,b)=>a-b),n=p.length;return n?(n%2?p[(n-1)/2]:(p[n/2-1]+p[n/2])/2):null;};
   const inputs={B:parseMoney(config.listPrice),C:parseMoney(event.was)??median(w90),D:min(low30Days),E:min(low60Days),F:min(w30.filter(r=>!isPromotion(r))),G:parseMoney(event.nonPrime)??latestNonPrime(daily,cutoff),...(config.extraValues||{})};
@@ -536,7 +536,27 @@ function plannerCheck(rows,event,config){
   const interval=familyName?{family:familyName,cooldown,before:previousFamily?{date:previousFamily.date,gap:beforeGap,openDays:Math.max(0,beforeGap-1),ok:beforeGap>=cooldown}:null,after:nextFamily?{date:nextFamily.date,gap:afterGap,openDays:Math.max(0,afterGap-1),ok:afterGap>=cooldown}:null}:null;
   return {...event,type:rule.activity||rule.name,rule,cap,inputs,calc,submitBy,checks:[...new Set(checks)],notes,rollouts,interval,ok:checks.length===0,price:target??cap};
 }
-function evaluateStages(rows,events,config){const earlier=[],result=new Map();for(const e of [...events].sort((a,b)=>a.start.localeCompare(b.start))){const x=plannerCheck([...rows,...earlier],e,config),overlap=events.filter(o=>o.id!==e.id&&o.selected!==false&&e.selected!==false&&o.start<=e.end&&o.end>=e.start);if(overlap.length){x.checks.push('与其他已选阶段日期重叠，请调整日期');x.ok=false;}result.set(e.id,x);if(e.selected!==false&&x.ok&&x.price!==null)for(let date=x.start;date<=x.end;date=addDays(date,1))earlier.push({id:e.id+'-'+date,date,price:x.price,list:x.inputs.G,type:x.type,event:x.type==='平销'?'':x.type,eventPrice:x.type==='平销'?null:x.price,note:'计划'});}return events.map(e=>result.get(e.id));}
+// Candidate rows supply timing only. Actual source prices remain the sole formula input.
+function stageTimingRows(events,config){
+  const rows=[];
+  for(const event of events){
+    if(event.selected===false||!validDate(event.start)||!validDate(event.end)||event.end<event.start||daysBetween(event.start,event.end)>366)continue;
+    const rule=planningRule(event.ruleId,config.rules),type=rule?.activity||rule?.name||'平销';
+    for(let date=event.start;date<=event.end;date=addDays(date,1))rows.push({id:event.id+'-'+date,date,type,event:type==='平销'?'':type,price:null,note:'计划',candidate:true});
+  }return rows;
+}
+function evaluateStages(rows,events,config){
+  const actual=(config.priceHistory||rows).filter(row=>recordStatus(row,config.today||TODAY)==='actual'),timing=stageTimingRows(events,config);
+  return events.map(event=>{
+    const otherTiming=timing.filter(row=>!row.id.startsWith(event.id+'-'));
+    const result=plannerCheck([...actual,...otherTiming],event,{...config,priceHistory:actual});
+    result.notes=result.notes.filter(note=>!note.startsWith('将覆盖所选日期'));
+    const overlap=events.some(other=>other.id!==event.id&&other.selected!==false&&event.selected!==false&&other.start<=event.end&&other.end>=event.start);
+    if(overlap)result.checks.push('与其他已选阶段日期重叠，请调整日期');
+    result.ok=!result.checks.length;result.actualHistoryOnly=true;return result;
+  });
+}
+
 function reorderStageDates(rows,events,config,start,end){
   let cursor=start;const arranged=[];
   for(const source of events){const rule=planningRule(source.ruleId,config.rules),duration=Math.max(1,Math.min(Number(rule?.maxDays||90),daysBetween(source.start,source.end)+1)),draft={...source},latest=addDays(end,1-duration);let chosen=null,first=null;
@@ -1883,7 +1903,7 @@ function drawComparison(){
   $('pw-c-activities').innerHTML=`<div class="pw-c-axis"><span>${dateText(start)}</span><span>${dateText(end)}</span></div>`+[...data].map(([a,list])=>{const groups=[];for(const r of list.filter(isPromotion)){const last=groups.at(-1);if(last&&last.label===activityLabel(r)&&last.status===recordStatus(r)&&addDays(last.end,1)===r.date){last.end=r.date;last.rows.push(r);}else groups.push({start:r.date,end:r.date,label:activityLabel(r),status:recordStatus(r),key:activityKey(r),rows:[r]});}return `<div class="pw-x-lane"><strong>${escapeHtml(productName(a))}</strong><div class="pw-x-track">${groups.map(g=>`<button type="button" data-edit="${g.rows[0].id}" data-activity="${g.key}" class="${g.status}" style="left:${daysBetween(start,g.start)/(span+1)*100}%;width:${Math.max(1,(daysBetween(g.start,g.end)+1)/(span+1)*100)}%" title="${escapeHtml(g.label+' '+g.start+' – '+g.end+' '+statusLabels[g.status])}">${escapeHtml(g.label)}</button>`).join('')}</div><small>${groups.map(g=>escapeHtml(g.label)+' '+dateText(g.start)+'–'+dateText(g.end)).join(' · ')||'无活动记录'}</small></div>`;}).join('');
 }
 function plannerConfig(){return {rules:state.rules,listPrice:state.listPrice,formulas:state.formulas,extraValues:Object.fromEntries(state.extraInputs.map(i=>[i.id,state.overrides[i.id]])),today:TODAY,floor:$('pw-p-floor')?.value};}
-function plannerHistory(){return focusRows().filter(r=>recordStatus(r)!=='pending');}
+function plannerHistory(){return focusRows().filter(r=>recordStatus(r)==='actual');}
 function proposalKey(){return JSON.stringify([state.activeAsin,focusRows(),proposalEvents,state.rules,state.formulas,state.listPrice,state.overrides]);}
 function plannerRules(){const group=r=>{const text=String(r.activity||r.name||'');if(/黑五|黑色星期五|black\s*friday/i.test(text))return 3;if(/会员日|prime\s*day|prime-day|秋促|秋季促销/i.test(text))return 2;if(/coupon/i.test(text))return 1;return 0;};return [...state.rules.filter(r=>!r.archived),...PLANNING_ONLY_RULES].map((r,index)=>({r,index})).sort((a,b)=>group(a.r)-group(b.r)||a.index-b.index).map(x=>x.r);}
 function isLdRule(rule){return /LD/i.test(rule?.activity||rule?.name||'');}
@@ -2264,6 +2284,92 @@ root.addEventListener('input',event=>{
 // Keep the title independent of marketplace, product count and currency.
 const fixedBreadcrumb=root.querySelector('.pw-kicker');if(fixedBreadcrumb){fixedBreadcrumb.textContent='';fixedBreadcrumb.hidden=true;}
 
+// Complete-range scheduling. No source record is changed while building candidates.
+function rangeCoverage(events,start,end){
+  const covered=new Set();
+  for(const event of events.filter(event=>event.selected!==false)){
+    if(!validDate(event.start)||!validDate(event.end))continue;
+    for(let date=event.start>start?event.start:start;date<=event.end&&date<=end;date=addDays(date,1))covered.add(date);
+  }
+  const gaps=[];
+  for(let date=start;date<=end;date=addDays(date,1))if(!covered.has(date)){
+    const last=gaps.at(-1);if(last&&addDays(last.end,1)===date)last.end=date;else gaps.push({start:date,end:date});
+  }
+  return {covered:covered.size,total:daysBetween(start,end)+1,gaps};
+}
+function arrangeFullRange(rows,types,config,start,end,options={}){
+  const actual=(config.priceHistory||rows).filter(row=>recordStatus(row,config.today||TODAY)==='actual');
+  const events=[],issues=new Map(),used=new Set(),prices=options.prices||{},preferred=Math.max(1,Number(options.days)||7);
+  let cursor=start,turn=0,serial=0;
+  const make=(ruleId,date,duration)=>({id:'stage-'+(++serial),ruleId,start:date,end:addDays(date,duration-1),targetPrice:prices[ruleId]??null,selected:true,startTime:'08:00',hours:6});
+  while(cursor<=end){
+    const timing=stageTimingRows(events,config),candidates=[];
+    for(let offset=0;offset<types.length;offset++){
+      const index=(turn+offset)%types.length,ruleId=types[index],rule=planningRule(ruleId,config.rules);
+      if(!rule)continue;
+      const min=/LD/i.test(rule.activity||'')?1:Math.max(1,Number(rule.minDays)||1),max=/LD/i.test(rule.activity||'')?1:Math.max(min,Number(rule.maxDays)||30);
+      let found=null;
+      for(let date=cursor;date<=end;date=addDays(date,1)){
+        const duration=Math.min(Math.max(min,Math.min(preferred,max)),daysBetween(date,end)+1);
+        if(duration<min)break;
+        const draft=make(ruleId,date,duration),checked=plannerCheck([...actual,...timing],draft,{...config,priceHistory:actual});
+        if(checked.ok){found={draft,index,offset,plain:PLANNING_ONLY_RULES.some(item=>item.id===ruleId)};break;}
+        if(!issues.has(ruleId))issues.set(ruleId,{draft,checks:checked.checks});
+      }
+      if(found)candidates.push(found);
+    }
+    if(!candidates.length)break;
+    candidates.sort((a,b)=>a.draft.start.localeCompare(b.draft.start)||a.offset-b.offset);
+    const chosen=candidates[0];
+    // Keep selected regular/reference stages from swallowing the next eligible promotion.
+    if(chosen.plain){
+      const nextPromotion=candidates.filter(item=>!item.plain&&item.draft.start>chosen.draft.start).map(item=>item.draft.start).sort()[0];
+      if(nextPromotion&&nextPromotion<=chosen.draft.end)chosen.draft.end=addDays(nextPromotion,-1);
+    }
+    events.push(chosen.draft);used.add(chosen.draft.ruleId);turn=(chosen.index+1)%types.length;cursor=addDays(chosen.draft.end,1);
+  }
+  const omitted=types.filter(id=>!used.has(id)).map(ruleId=>issues.get(ruleId)||{draft:make(ruleId,start,1),checks:['所选区间已由其他活动覆盖，未另行安排。']});
+  return {events,omitted,...rangeCoverage(events,start,end)};
+}
+function savedPlanOverlaps(rows,event){
+  const result=[];
+  for(const row of rows.filter(row=>recordStatus(row)==='plan'&&row.date>=event.start&&row.date<=event.end).sort((a,b)=>a.date.localeCompare(b.date))){
+    const label=activityIdentity(row)||'平销',price=parseMoney(row.price),last=result.at(-1);
+    if(last&&last.label===label&&last.price===price&&addDays(last.end,1)===row.date)last.end=row.date;
+    else result.push({start:row.date,end:row.date,label,price});
+  }return result;
+}
+function rangeUpdateMessage(events){
+  const message=$('pw-p-message'),start=$('pw-p-start')?.value,end=$('pw-p-end')?.value;
+  if(!message||state.plannerMode==='manual'||!validDate(start)||!validDate(end)||end<start)return;
+  if(!events.length){message.textContent='';return;}
+  const selected=events.filter(event=>event.selected!==false&&event.ok),coverage=rangeCoverage(selected,start,end);
+  const names=[...root.querySelectorAll('[data-planner-rule]:checked')].map(input=>input.dataset.plannerRule).filter(id=>!selected.some(event=>event.ruleId===id)).map(id=>planningRule(id,state.rules)?.name).filter(Boolean);
+  const gaps=coverage.gaps.map(gap=>dateText(gap.start)+(gap.end===gap.start?'':' — '+dateText(gap.end)));
+  message.textContent=`已安排 ${coverage.covered}/${coverage.total} 天 · ${selected.length} 个阶段`+(gaps.length?'；待安排 '+gaps.slice(0,4).join('、')+(gaps.length>4?'等 '+gaps.length+' 段':'')+'。请调整活动、价格或日期。':'。可拖动或修改后预览。')+(names.length?' 所选未安排：'+names.join('、')+'。':'');
+  message.classList.toggle('pw-warn',!!gaps.length||!!names.length);
+}
+
+// UI adapters use the same calculator rules and confirmation workflow.
+const rangeOriginalChecked=checkedEvents;
+checkedEvents=function(){return rangeOriginalChecked().map(event=>({...event,savedPlanConflicts:savedPlanOverlaps(focusRows(),event)}));};
+const rangeOriginalBasis=plannerPriceBasis;
+plannerPriceBasis=function(event){
+  let html=rangeOriginalBasis(event);
+  if(event.actualHistoryOnly)html='<p class="pw-small pw-range-basis">价格仅取实际历史；候选活动参与时长、间隔及重叠检查。</p>'+html;
+  if(event.savedPlanConflicts?.length)html=html.replace(/<\/ol>\s*$/,`<li><b>与目前计划有重叠/冲突</b>${event.savedPlanConflicts.map(item=>`<p>${dateText(item.start)} — ${dateText(item.end)} · ${escapeHtml(item.label)} · <strong>${money(item.price)}</strong></p>`).join('')}<p>已有计划未参与本次计算；确认应用时覆盖相应日期。</p></li></ol>`);
+  return html;
+};
+generateProposal=function(){
+  const start=$('pw-p-start').value,end=$('pw-p-end').value,types=[...root.querySelectorAll('[data-planner-rule]:checked')].map(input=>input.dataset.plannerRule),message=$('pw-p-message');
+  if(!validDate(start)||!validDate(end)||start<=TODAY||end<start||daysBetween(start,end)>366||!types.length){message.textContent='请选择未来起止日期（最多367天）和活动。';message.classList.add('pw-warn');return;}
+  const result=arrangeFullRange(plannerHistory(),types,plannerConfig(),start,end,{days:$('pw-p-days').value,prices:Object.fromEntries(types.map(id=>[id,plannerInputPrice(id)]))});
+  proposalEvents=result.events.map(event=>({...event,id:'stage-'+crypto.randomUUID()}));
+  for(const omitted of result.omitted.filter(item=>!item.checks.includes('所选区间已由其他活动覆盖，未另行安排。')))proposalEvents.push({...omitted.draft,id:'stage-'+crypto.randomUUID(),selected:false});
+  proposalAsin=state.activeAsin;proposalFingerprint=proposalKey();applicationPreview=null;renderProposalTable();
+  rangeUpdateMessage(checkedEvents());
+};
+
 // Derived views only: candidate stages and daily records keep their original stores.
 const phaseWeekday=date=>validDate(date)?'周'+['日','一','二','三','四','五','六'][new Date(date+'T00:00:00Z').getUTCDay()]:'';
 const phaseDateLabel=date=>validDate(date)?dateText(date)+' '+phaseWeekday(date):'日期待填写';
@@ -2277,21 +2383,18 @@ function phaseAddWeekday(input){
   const day=document.createElement('small');day.textContent=phaseWeekday(input.value);wrap.append(day);
 }
 function phaseTimeline(events,start,end,kind='stage'){
-  const dated=events.filter(e=>validDate(e.start)&&validDate(e.end)&&e.start<=e.end);
+  const dated=events.filter(event=>validDate(event.start)&&validDate(event.end)&&event.start<=event.end);
   if(!dated.length)return '';
-  const first=dated.map(e=>e.start).sort()[0],last=dated.map(e=>e.end).sort().at(-1);
+  const first=dated.map(event=>event.start).sort()[0],last=dated.map(event=>event.end).sort().at(-1);
   start=validDate(start)&&start<first?start:first;end=validDate(end)&&end>last?end:last;
-  const total=daysBetween(start,end)+1,lanes=[],position=date=>daysBetween(start,date)/total*100;
-  const bars=[...dated].sort((a,b)=>a.start.localeCompare(b.start)).map(e=>{
-    let lane=lanes.findIndex(date=>date<e.start);if(lane<0)lane=lanes.length;lanes[lane]=e.end;
-    const name=e.rule?.name||e.label||e.type||'活动',index=events.findIndex(item=>item.id===e.id)+1;
-    const brief=e.rule?.id==='reference-price'?'参考价':e.rule?.id==='regular-price'?'平销':e.type||e.rule?.activity||name;
-    const shortDate=e.start===e.end?dateShort(e.start):dateShort(e.start)+'—'+dateShort(e.end);
+  const tiles=[...dated].sort((a,b)=>a.start.localeCompare(b.start)).map(event=>{
+    const name=event.rule?.name||event.label||event.type||'活动',index=events.findIndex(item=>item.id===event.id)+1,days=daysBetween(event.start,event.end)+1;
     const action=kind==='stage'?'data-phase-focus':'data-phase-record-focus';
-    return `<button type="button" class="pw-phase-bar ${e.selected===false?'is-excluded':''} ${e.ok===false?'has-issue':''}" ${action}="${escapeHtml(e.id)}" data-activity="${activityKey({type:e.type||e.rule?.activity||'平销'})}" style="left:${position(e.start)}%;width:${(daysBetween(e.start,e.end)+1)/total*100}%;top:${lane*38}px" title="${escapeHtml(name+' · '+phaseDateLabel(e.start)+' — '+phaseDateLabel(e.end)+' · '+money(e.price))}"><strong>${index} ${escapeHtml(brief)}</strong><small>${shortDate}</small></button>`;
+    return `<button type="button" class="pw-phase-bar ${event.selected===false?'is-excluded':''} ${event.ok===false?'has-issue':''}" ${action}="${escapeHtml(event.id)}" data-activity="${activityKey({type:event.type||event.rule?.activity||'平销'})}" title="${escapeHtml(name+' · '+phaseDateLabel(event.start)+' — '+phaseDateLabel(event.end)+' · '+money(event.price))}"><span class="pw-phase-bar-title"><i>${String(index).padStart(2,'0')}</i><strong>${escapeHtml(name)}</strong><em>${days}天</em></span><span class="pw-phase-bar-dates"><span>${phaseDateLabel(event.start)}</span>${event.start===event.end?'':`<span>至 ${phaseDateLabel(event.end)}</span>`}</span><b>${money(event.price)}</b></button>`;
   }).join('');
-  return `<div class="pw-phase-timeline" aria-label="${kind==='stage'?'阶段方案时间轴':'每日活动排期时间轴'}"><div class="pw-phase-axis">${[0,.25,.5,.75,1].map((v,i)=>`<span style="left:${v*100}%;transform:translateX(${i===0?0:i===4?-100:-50}%)">${dateShort(addDays(start,Math.round((total-1)*v)))}</span>`).join('')}</div><div class="pw-phase-track" style="height:${lanes.length*38}px">${bars}</div></div>`;
+  return `<div class="pw-phase-timeline" aria-label="${kind==='stage'?'阶段方案时间轴':'每日活动排期时间轴'}"><div class="pw-phase-axis"><span>按日期顺序</span><strong>${dateText(start)} — ${dateText(end)}</strong></div><div class="pw-phase-track">${tiles}</div></div>`;
 }
+
 function phaseFindDate(source,history,config,others,baseline){
   const rule=planningRule(source.ruleId,config.rules),duration=daysBetween(source.start,source.end)+1;
   if(!rule||!validDate(source.start)||!validDate(source.end)||duration<plannerRuleMinDays(rule)||duration>plannerRuleMaxDays(rule))return {message:'请先调整为活动限定天数，再查看建议。'};
@@ -2318,11 +2421,12 @@ const phaseOriginalProposals=renderProposalTable;
 renderProposalTable=function(){
   phaseOriginalProposals();const box=$('pw-proposal-table');if(!box)return;
   const events=checkedEvents(),key=proposalKey()+'|'+JSON.stringify(plannerConfig());
+  rangeUpdateMessage(events);
   if(key!==phaseSuggestKey){phaseSuggestKey=key;phaseSuggestions.clear();}
   if(events.length)box.insertAdjacentHTML('afterbegin',phaseTimeline(events,$('pw-p-start')?.value,$('pw-p-end')?.value));
   for(const card of box.querySelectorAll('[data-stage-row]')){
     card.querySelectorAll('.pw-block-dates input[type=date]').forEach(phaseAddWeekday);
-    const event=events.find(e=>e.id===card.dataset.stageRow);if(!event||event.ok)continue;
+    const event=events.find(e=>e.id===card.dataset.stageRow);if(event?.savedPlanConflicts?.length)card.querySelector('footer').insertAdjacentHTML('beforebegin','<div class="pw-range-conflict">与目前计划有重叠/冲突</div>');if(!event||event.ok)continue;
     const suggestion=phaseSuggestion(event);
     card.querySelector('footer').insertAdjacentHTML('beforebegin',suggestion.start?`<div class="pw-phase-suggestion"><span>建议 ${dateShort(suggestion.start)} ${phaseWeekday(suggestion.start)} — ${dateShort(suggestion.end)} ${phaseWeekday(suggestion.end)}</span><button type="button" data-phase-use-date="${event.id}">采用日期 ↗</button></div>`:`<div class="pw-phase-suggestion is-unavailable">${escapeHtml(suggestion.message)}</div>`);
   }
@@ -2361,10 +2465,12 @@ function phaseRecordSegments(){
 }
 function phaseRenderRecordView(){
   phaseGroups=phaseRecordSegments();const range=currentRange(),editable=phaseEditable();
-  const options=(group)=>plannerRules().map(rule=>option(rule.id,rule.name,group.rule?.id)).join('')+(!group.rule?option('__keep__',group.label,'__keep__'):'');
-  $('pw-records').innerHTML=`<div class="pw-phase-record-view"><div class="pw-phase-record-caption"><strong>${dateText(range.start)} — ${dateText(range.end)}</strong><span>${phaseGroups.length} 个安排 · 与表格、日历共用每日记录</span></div>${phaseTimeline(phaseGroups,range.start,range.end,'record')}<div class="pw-phase-record-list">${phaseGroups.map(group=>`<article class="pw-phase-record-row" data-phase-record="${group.id}" data-activity="${activityKey(group.rows[0])}"><label>活动<select data-phase-field="rule" ${!editable?'disabled':''}>${options(group)}</select></label><label>开始日期<span class="pw-phase-date"><input type="date" data-phase-field="start" value="${group.start}" ${!editable?'disabled':''}><small>${phaseWeekday(group.start)}</small></span></label><label>结束日期<span class="pw-phase-date"><input type="date" data-phase-field="end" value="${group.end}" min="${group.start}" ${!editable?'disabled':''}><small>${phaseWeekday(group.end)}</small></span></label><label>每日价格 $<input type="number" min="0.01" step="0.01" data-phase-field="price" value="${group.price??''}" ${!editable?'disabled':''}></label><label>记录<select data-phase-field="status" ${!editable?'disabled':''}>${option('actual','实际',group.status)}${option('plan','计划',group.status)}${group.status==='pending'?option('pending','待确认','pending'):''}</select></label><div class="pw-phase-record-actions"><button type="button" class="pw-quiet-button" data-phase-basis="${group.id}">价格详情 ↗</button>${editable?`<button type="button" class="pw-button" data-phase-save="${group.id}">保存</button>`:''}</div></article>`).join('')||'<div class="pw-empty">当前筛选内没有每日价格记录。</div>'}</div><p id="pw-phase-record-error" class="pw-warn" role="alert"></p></div>`;
+  const options=group=>plannerRules().map(rule=>option(rule.id,rule.name,group.rule?.id)).join('')+(!group.rule?option('__keep__',group.label,'__keep__'):'');
+  const rows=phaseGroups.map(group=>`<tr class="pw-phase-record-row" data-phase-record="${group.id}" data-activity="${activityKey(group.rows[0])}"><td><select data-phase-field="rule" aria-label="活动" ${!editable?'disabled':''}>${options(group)}</select></td><td><span class="pw-phase-date"><input type="date" data-phase-field="start" aria-label="开始日期" value="${group.start}" ${!editable?'disabled':''}><small>${phaseWeekday(group.start)}</small></span></td><td><span class="pw-phase-date"><input type="date" data-phase-field="end" aria-label="结束日期" value="${group.end}" min="${group.start}" ${!editable?'disabled':''}><small>${phaseWeekday(group.end)}</small></span></td><td><input type="number" min="0.01" step="0.01" data-phase-field="price" aria-label="每日价格" value="${group.price??''}" ${!editable?'disabled':''}></td><td><select data-phase-field="status" aria-label="记录状态" ${!editable?'disabled':''}>${option('actual','实际',group.status)}${option('plan','计划',group.status)}${group.status==='pending'?option('pending','待确认','pending'):''}</select></td><td><div class="pw-phase-record-actions"><button type="button" class="pw-quiet-button" data-phase-basis="${group.id}">价格详情 ↗</button>${editable?`<button type="button" class="pw-button" data-phase-save="${group.id}">保存</button>`:''}</div></td></tr>`).join('');
+  $('pw-records').innerHTML=`<div class="pw-phase-record-view"><div class="pw-phase-record-caption"><strong>${dateText(range.start)} — ${dateText(range.end)}</strong><span>${phaseGroups.length} 个安排 · 与表格、日历共用每日记录</span></div>${phaseTimeline(phaseGroups,range.start,range.end,'record')}<div class="pw-phase-record-list">${rows?`<table class="pw-phase-record-table"><thead><tr><th>活动</th><th>开始日期</th><th>结束日期</th><th>每日价格 $</th><th>记录</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="pw-empty">当前筛选内没有每日价格记录。</div>'}</div><p id="pw-phase-record-error" class="pw-warn" role="alert"></p></div>`;
   $('pw-pager').hidden=true;if($('pw-batch-toolbar'))$('pw-batch-toolbar').hidden=true;
 }
+
 const phaseOriginalRecords=renderRecords;
 renderRecords=function(){phaseOriginalRecords();if(state.view==='activities')phaseRenderRecordView();};
 function phaseShowBasis(id){
@@ -2373,7 +2479,7 @@ function phaseShowBasis(id){
   const ids=new Set(group.rows.map(row=>row.id)),history=focusRows().filter(row=>!ids.has(row.id)&&recordStatus(row)!=='pending');
   const draft={id:group.id,ruleId:group.rule.id,start:group.start,end:group.end,targetPrice:group.price,startTime:'08:00',hours:6};
   const time=group.rows[0].note?.match(/时段\s*(\d{2}:\d{2})\s*\/\s*([\d.]+)小时/);if(time){draft.startTime=time[1];draft.hours=Number(time[2]);}
-  const result=plannerCheck(history,draft,{...plannerConfig(),floor:blockPlannerDrafts[state.activeAsin]?.floor||null});
+  const result=plannerCheck(history,draft,{...plannerConfig(),priceHistory:history.filter(row=>recordStatus(row)==='actual'),floor:blockPlannerDrafts[state.activeAsin]?.floor||null});
   if(group.status==='actual'){result.checks=result.checks.filter(message=>!message.includes('未来日期')&&!message.startsWith('至少提前'));result.ok=result.checks.length===0;}
   showX('pw-stage-popup',`<div class="pw-detail-head"><h2>${escapeHtml(group.label)} · 价格详情</h2><button type="button" class="pw-quiet-button" data-compact="close-stage-popup">关闭</button></div><p class="pw-small">${phaseDateLabel(group.start)} — ${phaseDateLabel(group.end)} · 按开始日前历史及当前共享规则回算</p>${plannerPriceBasis(result)}`);
 }
@@ -2414,6 +2520,16 @@ function phaseApplyRecord(){
 }
 root.addEventListener('change',event=>{
   const input=event.target;if(input.dataset.phaseField){const row=input.closest('[data-phase-record]');if(input.type==='date'){input.closest('.pw-phase-date').querySelector('small').textContent=phaseWeekday(input.value);if(input.dataset.phaseField==='start')row.querySelector('[data-phase-field="end"]').min=input.value;}phaseRecordError('');}
+},true);
+// Handle drops on card inputs in capture phase, before the browser's text-drop behavior.
+root.addEventListener('dragover',event=>{
+  if(!draggedStage||!event.target.closest('[data-stage-row]'))return;
+  event.preventDefault();event.stopImmediatePropagation();event.dataTransfer.dropEffect='move';
+},true);
+root.addEventListener('drop',event=>{
+  const row=event.target.closest('[data-stage-row]');if(!row||!draggedStage)return;
+  event.preventDefault();event.stopImmediatePropagation();
+  const id=draggedStage;draggedStage=null;reorderProposal(id,proposalEvents.findIndex(item=>item.id===row.dataset.stageRow));
 },true);
 root.addEventListener('click',event=>{
   const button=event.target.closest('button');if(!button)return;
@@ -3120,37 +3236,50 @@ window.addEventListener('beforeunload',event=>{if(maintenance&&editEpoch!==saved
 @media(max-width:1050px){#ad600s-price-workspace .pw-planner-setup{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:700px){#ad600s-price-workspace .pw-planner-price-fields{gap:9px}#ad600s-price-workspace .pw-planner-setup .pw-block-categories button{font-size:.68rem}#ad600s-price-workspace .pw-planner-price-fields input{height:36px}}
 
-#ad600s-price-workspace .pw-phase-date{display:flex;align-items:center;gap:5px;min-width:0;width:100%}
+#ad600s-price-workspace .pw-phase-date{display:flex;align-items:center;gap:6px;min-width:0;width:100%}
 #ad600s-price-workspace .pw-phase-date>input{min-width:0;flex:1;width:100%}
-#ad600s-price-workspace .pw-phase-date>small{flex:none;color:var(--pw-muted);font-size:.65rem;white-space:nowrap}
-#ad600s-price-workspace .pw-phase-timeline{margin:0 0 15px;padding:0 2px}
-#ad600s-price-workspace .pw-phase-axis{height:23px;position:relative;font-size:.68rem;color:var(--pw-muted);margin:0 1px}
-#ad600s-price-workspace .pw-phase-axis span{position:absolute;white-space:nowrap}
-#ad600s-price-workspace .pw-phase-track{position:relative;min-height:38px;overflow:hidden;background:linear-gradient(90deg,var(--pw-line) 1px,transparent 1px);background-size:25% 100%;border-right:1px solid var(--pw-line)}
-#ad600s-price-workspace .pw-phase-bar{position:absolute;display:flex;flex-direction:column;justify-content:center;gap:1px;min-width:3px;height:33px;padding:2px 6px;text-align:left;overflow:hidden;background:var(--activity-tint,var(--pw-blue-soft));border:1px solid var(--activity-line,var(--pw-line));border-left-width:3px;border-radius:5px;color:var(--activity-ink,var(--pw-blue));transition:filter .15s}
-#ad600s-price-workspace .pw-phase-bar strong{font-size:.67rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
-#ad600s-price-workspace .pw-phase-bar small{font-size:.6rem;white-space:nowrap}
-#ad600s-price-workspace .pw-phase-bar:hover{z-index:2;filter:brightness(.95);box-shadow:0 2px 6px #18284a22}
-#ad600s-price-workspace .pw-phase-bar.is-excluded{border-style:dashed;opacity:.65}
+#ad600s-price-workspace .pw-phase-date>small{flex:none;color:var(--pw-muted);font-size:.72rem;white-space:nowrap}
+#ad600s-price-workspace .pw-phase-timeline{margin:0 0 15px;padding:12px;background:var(--pw-bg);border:1px solid var(--pw-line);border-radius:9px}
+#ad600s-price-workspace .pw-phase-axis{display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px 12px;color:var(--pw-muted);font-size:.8rem;margin-bottom:10px}
+#ad600s-price-workspace .pw-phase-axis strong{font-weight:600;color:var(--pw-ink)}
+#ad600s-price-workspace .pw-phase-track{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:8px;align-items:stretch}
+#ad600s-price-workspace .pw-phase-bar{position:relative;display:flex;flex-direction:column;justify-content:space-between;gap:6px;min-width:0;min-height:102px;padding:10px 12px;text-align:left;background:var(--activity-tint,var(--pw-blue-soft));border:1px solid var(--activity-line,var(--pw-line));border-top:3px solid var(--activity-ink,var(--pw-blue));border-radius:7px;color:var(--activity-ink,var(--pw-blue));transition:transform .15s,box-shadow .15s}
+#ad600s-price-workspace .pw-phase-bar-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.9rem}
+#ad600s-price-workspace .pw-phase-bar-title i{font-size:.73rem;font-style:normal;opacity:.7}
+#ad600s-price-workspace .pw-phase-bar-title strong{font-size:inherit;font-weight:750;line-height:1.3}
+#ad600s-price-workspace .pw-phase-bar-title em{font-size:.72rem;font-style:normal;margin-left:auto;color:var(--pw-muted);white-space:nowrap}
+#ad600s-price-workspace .pw-phase-bar-dates{display:flex;flex-direction:column;gap:2px;font-size:.77rem;line-height:1.4;color:var(--pw-ink)}
+#ad600s-price-workspace .pw-phase-bar>b{font-size:.92rem}
+#ad600s-price-workspace .pw-phase-bar:hover{z-index:2;transform:translateY(-2px);box-shadow:0 4px 10px #18284a18}
+#ad600s-price-workspace .pw-phase-bar.is-excluded{border-style:dashed;opacity:.7}
 #ad600s-price-workspace .pw-phase-bar.has-issue{border-color:#e26472}
-#ad600s-price-workspace .pw-phase-suggestion{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:.66rem;line-height:1.5;padding:6px 8px;margin-top:5px;background:var(--pw-blue-soft);border-radius:5px;color:var(--pw-blue)}
+#ad600s-price-workspace .pw-phase-suggestion{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:.72rem;line-height:1.5;padding:6px 8px;margin-top:5px;background:var(--pw-blue-soft);border-radius:5px;color:var(--pw-blue)}
 #ad600s-price-workspace .pw-phase-suggestion button{border:0;padding:0;background:transparent;font-size:inherit;color:inherit;font-weight:700;white-space:nowrap}
 #ad600s-price-workspace .pw-phase-suggestion.is-unavailable{background:var(--pw-bg);color:var(--pw-muted)}
 #ad600s-price-workspace #pw-phase-clear{color:var(--pw-muted);white-space:nowrap}
-#ad600s-price-workspace .pw-phase-record-view{padding:0 16px 15px}
+#ad600s-price-workspace .pw-phase-record-view{padding:0 16px 15px;min-width:0}
 #ad600s-price-workspace .pw-phase-record-caption{display:flex;flex-wrap:wrap;align-items:baseline;gap:5px 12px;margin:3px 0 12px;font-size:.84rem}
 #ad600s-price-workspace .pw-phase-record-caption span{font-size:.74rem;color:var(--pw-muted)}
-#ad600s-price-workspace .pw-phase-record-list{display:grid;gap:8px}
-#ad600s-price-workspace .pw-phase-record-row{display:grid;grid-template-columns:minmax(120px,1.15fr) minmax(135px,1.2fr) minmax(135px,1.2fr) minmax(90px,.8fr) 78px auto;align-items:end;gap:9px;border:1px solid var(--activity-line,var(--pw-line));border-left:4px solid var(--activity-ink,var(--pw-muted));border-radius:7px;padding:10px;background:var(--pw-surface);min-width:0}
-#ad600s-price-workspace .pw-phase-record-row>label{display:grid;gap:4px;font-size:.7rem;color:var(--pw-muted);min-width:0}
-#ad600s-price-workspace .pw-phase-record-row input,#ad600s-price-workspace .pw-phase-record-row select{min-width:0;width:100%;height:35px;font-size:.8rem;padding:5px 7px}
+#ad600s-price-workspace .pw-phase-record-list{max-width:100%;overflow-x:auto;border:1px solid var(--pw-line);border-radius:8px}
+#ad600s-price-workspace .pw-phase-record-table{border-collapse:collapse;width:100%;min-width:890px;table-layout:fixed;font-size:.83rem}
+#ad600s-price-workspace .pw-phase-record-table th{padding:10px 9px;text-align:left;background:#eef1fa;color:var(--pw-ink);font-size:.8rem;font-weight:700;border-bottom:1px solid var(--pw-line)}
+#ad600s-price-workspace .pw-phase-record-table th:nth-child(1){width:20%}
+#ad600s-price-workspace .pw-phase-record-table th:nth-child(2),#ad600s-price-workspace .pw-phase-record-table th:nth-child(3){width:21%}
+#ad600s-price-workspace .pw-phase-record-table th:nth-child(4){width:12%}
+#ad600s-price-workspace .pw-phase-record-table th:nth-child(5){width:9%}
+#ad600s-price-workspace .pw-phase-record-table th:nth-child(6){width:17%}
+#ad600s-price-workspace .pw-phase-record-row td{padding:7px 8px;background:var(--activity-tint,var(--pw-surface));border-bottom:1px solid var(--pw-line);vertical-align:middle}
+#ad600s-price-workspace .pw-phase-record-row td:first-child{border-left:3px solid var(--activity-ink,var(--pw-muted))}
+#ad600s-price-workspace .pw-phase-record-row:last-child td{border-bottom:0}
+#ad600s-price-workspace .pw-phase-record-row:hover td{box-shadow:inset 0 0 0 999px #ffffff44}
+#ad600s-price-workspace .pw-phase-record-row input,#ad600s-price-workspace .pw-phase-record-row select{min-width:0;width:100%;height:34px;font-size:.82rem;padding:4px 6px;background:#ffffffb8;border:1px solid #ccd3e180;border-radius:5px}
 #ad600s-price-workspace .pw-phase-record-row input[type=number]{font-weight:750;font-size:.95rem;color:var(--pw-ink)}
-#ad600s-price-workspace .pw-phase-record-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-#ad600s-price-workspace .pw-phase-record-actions button{font-size:.72rem;white-space:nowrap}
-#ad600s-price-workspace .pw-phase-record-row :disabled{opacity:1;color:var(--pw-ink);background:var(--pw-bg)}
+#ad600s-price-workspace .pw-phase-record-actions{display:flex;gap:4px;align-items:center;flex-wrap:nowrap}
+#ad600s-price-workspace .pw-phase-record-actions button{font-size:.72rem;white-space:nowrap;padding:5px 6px}
+#ad600s-price-workspace .pw-phase-record-row :disabled{opacity:1;color:var(--pw-ink);border-color:transparent;background:transparent;cursor:default}
 #ad600s-price-workspace .pw-phase-change-summary{background:var(--pw-bg);padding:14px;border-radius:7px;font-size:.85rem;line-height:1.8}
 #ad600s-price-workspace .pw-phase-change-summary p{margin-top:7px}
-@media(max-width:1200px){#ad600s-price-workspace .pw-phase-record-row{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:700px){#ad600s-price-workspace .pw-phase-record-row{grid-template-columns:repeat(2,minmax(0,1fr))}#ad600s-price-workspace .pw-phase-record-view{padding:0 10px 12px}#ad600s-price-workspace .pw-phase-axis span:nth-child(2),#ad600s-price-workspace .pw-phase-axis span:nth-child(4){display:none}#ad600s-price-workspace .pw-plan-block .pw-phase-date{flex-wrap:wrap;gap:0}#ad600s-price-workspace .pw-plan-block .pw-phase-date>small{width:100%;margin-top:2px}}
-@media(max-width:700px){#ad600s-price-workspace .pw-phase-record-row .pw-phase-date{flex-direction:column;align-items:stretch;gap:2px}#ad600s-price-workspace .pw-phase-record-row .pw-phase-date>input{flex:none;font-size:.74rem;padding-inline:4px}#ad600s-price-workspace .pw-phase-record-row .pw-phase-date>small{align-self:end}}
+#ad600s-price-workspace .pw-range-conflict{font-size:.72rem;color:#866326;background:#fff6de;padding:5px 7px;border-radius:4px;margin:5px 0 1px}
+#ad600s-price-workspace .pw-range-basis{margin:6px 0 12px}
+@media(max-width:700px){#ad600s-price-workspace .pw-phase-record-view{padding:0 10px 12px}#ad600s-price-workspace .pw-phase-track{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}#ad600s-price-workspace .pw-phase-bar{padding:9px;min-height:100px}#ad600s-price-workspace .pw-plan-block .pw-phase-date{flex-wrap:wrap;gap:0}#ad600s-price-workspace .pw-plan-block .pw-phase-date>small{width:100%;margin-top:2px}}
 </style></body></html>
