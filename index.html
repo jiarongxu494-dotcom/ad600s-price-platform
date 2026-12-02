@@ -119,6 +119,20 @@
 #ad600s-price-workspace .pw-reference-coupon[hidden]{display:none}
 #ad600s-price-workspace #pw-products-dialog [data-product-field="regularPrice"]{min-width:116px;width:116px}
 
+#ad600s-price-workspace .pw-was-source-dates{display:block;margin-top:5px;color:var(--pw-muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere;font-weight:400}
+#ad600s-price-workspace .pw-calendar-day.pw-is-was-source{outline:2px solid #6d56ba;outline-offset:-2px;box-shadow:inset 0 0 0 3px var(--pw-surface)}
+#ad600s-price-workspace .pw-was-day-badge{display:inline-block;vertical-align:middle;margin-left:5px;padding:1px 4px;border-radius:3px;background:#f0eaff;color:#6545ac;font-size:10px;line-height:1.3;font-weight:650;letter-spacing:0;white-space:nowrap}
+@media(max-width:700px){#ad600s-price-workspace .pw-was-day-badge{font-size:9px;padding:1px 2px;margin-left:3px}#ad600s-price-workspace .pw-was-day-badge>span{display:none}}
+
+#ad600s-price-workspace .pw-reference-method-controls{display:flex;align-items:end;gap:10px;grid-column:1/-1;flex-wrap:wrap}
+#ad600s-price-workspace .pw-reference-method-controls>label{flex:1;min-width:150px;max-width:240px;display:grid;gap:5px;font-size:13px;color:var(--pw-muted)}
+#ad600s-price-workspace .pw-reference-method-controls input,#ad600s-price-workspace .pw-reference-method-controls select{width:100%;min-height:35px}
+#ad600s-price-workspace .pw-reference-method-price{display:block;color:var(--pw-muted);font-size:11px;margin-top:4px}
+#ad600s-price-workspace .pw-reference-method-basis{font-size:13px;margin-bottom:10px;line-height:1.6}
+#ad600s-price-workspace #pw-records .pw-record-table [data-batch-type]{min-width:214px;max-width:230px;width:214px}
+#ad600s-price-workspace .pw-was-policy-note{display:block;margin-top:4px;color:var(--pw-muted);font-size:11px;line-height:1.4;font-weight:400}
+#ad600s-price-workspace #pw-metric-detail>div:last-child{white-space:pre-line;line-height:1.65}
+
 </style>
 <script>
 (async () => {
@@ -529,7 +543,7 @@ function plannerCheck(rows,event,config){
   const daily=plannerDaily(config.priceHistory||rows,cutoff),window=n=>daily.filter(r=>inWindow(r,n));
   const min=arr=>arr.length?Math.min(...arr.map(r=>parseMoney(r.price))):null,w90=window(90),w30=window(30),w60=window(60),low30Days=w30.filter(r=>!isMajorPromotion(r)),low60Days=w60.filter(r=>!isMajorPromotion(r)),majorExcluded30=w30.filter(isMajorPromotion),majorExcluded60=w60.filter(isMajorPromotion);
   const median=arr=>{const p=arr.map(r=>parseMoney(r.price)).sort((a,b)=>a-b),n=p.length;return n?(n%2?p[(n-1)/2]:(p[n/2-1]+p[n/2])/2):null;};
-  const inputs={B:parseMoney(config.listPrice),C:parseMoney(event.was)??median(w90),D:min(low30Days),E:min(low60Days),F:min(w30.filter(r=>!isPromotion(r))),G:parseMoney(event.nonPrime)??latestNonPrime(daily,cutoff),...(config.extraValues||{})};
+  const inputs={B:parseMoney(config.listPrice),C:parseMoney(event.was)??wasPlannerPolicy(w90,{...config,anchor:cutoff}).value,D:min(low30Days),E:min(low60Days),F:min(w30.filter(r=>!isPromotion(r))),G:parseMoney(event.nonPrime)??latestNonPrime(daily,cutoff),...(config.extraValues||{})};
   const edits=Object.fromEntries(Object.entries(config.formulas||{}).map(([id,formula])=>[id,{formula}]));
   const calc=calculateScenario(rule,inputs,edits),cap=calc.price,target=parseMoney(event.targetPrice),floor=parseMoney(config.floor);
   if(cap===null)checks.push(calc.missing.length?'缺少输入 '+calc.missing.join('、'):calc.error||'公式无有效结果');
@@ -3410,6 +3424,230 @@ document.addEventListener('change',event=>{
   if(target.id==='pw-edit-asin'&&!editorId)recordEditorDefaults(true);
   if(target.id==='pw-edit-type'){recordEditorCoupon();if(target.value==='刷参考价')recordEditorDefaults(false);}
 },true);
+
+// Explain the existing actual-price median without changing its calculation or source data.
+function wasPriceSources(stats=currentStats){
+  const sorted=[...(stats?.w90||[])].sort((left,right)=>Math.round(parseMoney(left.price)*100)-Math.round(parseMoney(right.price)*100)||left.date.localeCompare(right.date)||String(left.id).localeCompare(String(right.id)));
+  const n=sorted.length,ranks=n?(n%2?[(n+1)/2]:[n/2,n/2+1]):[];
+  return {total:n,even:n>0&&n%2===0,rows:ranks.map(rank=>({row:sorted[rank-1],rank}))};
+}
+function wasPriceDateLabel(source=wasPriceSources()){
+  return source.total?'取数日：'+source.rows.map(item=>dateText(item.row.date)).join('、')+(source.even?'（两日均价）':''):'暂无有效实际价格取数日期';
+}
+function wasPriceDateDetail(stats=currentStats){
+  const source=wasPriceSources(stats);if(!source.total)return '近90天没有有效实际价格，暂无 Was Price 及取数日期。';
+  const values=source.rows.map(item=>`第 ${item.rank} 条：${dateText(item.row.date)}，${money(parseMoney(item.row.price))}`);
+  return `统计区间：${dateText(addDays(stats.anchor,-89))} — ${dateText(stats.anchor)}，共 ${source.total} 个有效实际日期。按成交价从低到高排序，${values.join('；')}。Was Price = `+(source.even?`（${source.rows.map(item=>money(parseMoney(item.row.price))).join(' + ')}）÷ 2 = ${money(stats.was)}。`:`${money(stats.was)}。`)+`同价记录按日期先后定位，不影响中位数结果；计划价格不计入。`;
+}
+function highlightWasPriceDates(){
+  const records=$('pw-records');if(!records)return;
+  for(const button of records.querySelectorAll('[data-was-source]')){
+    button.removeAttribute('data-was-source');button.classList.remove('pw-is-was-source');button.querySelector('.pw-was-day-badge')?.remove();
+    button.title=button.dataset.wasOriginalTitle||'';button.setAttribute('aria-label',button.dataset.wasOriginalAria||button.title);delete button.dataset.wasOriginalTitle;delete button.dataset.wasOriginalAria;
+  }
+  const selected=new Map(wasPriceSources().rows.map(item=>[item.row.id,item]));
+  for(const button of records.querySelectorAll('.pw-calendar-day[data-edit]')){
+    const source=selected.get(button.dataset.edit);if(!source||button.dataset.calendarAsin!==state.activeAsin)continue;
+    button.dataset.wasOriginalTitle=button.title;button.dataset.wasOriginalAria=button.getAttribute('aria-label')||button.title;button.dataset.wasSource=String(source.rank);button.classList.add('pw-is-was-source');
+    const description=`Was Price 取数日，按价格排序第 ${source.rank} 条，${money(parseMoney(source.row.price))}`;
+    button.title+='；'+description;button.setAttribute('aria-label',button.dataset.wasOriginalAria+'；'+description);
+    button.querySelector('strong')?.insertAdjacentHTML('beforeend','<small class="pw-was-day-badge">Was<span>取数</span></small>');
+  }
+}
+const wasDatesMetricDetail=renderMetricDetail;
+renderMetricDetail=function(){
+  wasDatesMetricDetail();if(selectedMetric==='was'){const body=$('pw-metric-detail').lastElementChild;if(body)body.textContent=wasPriceDateDetail();}
+};
+const wasDatesMetrics=renderMetrics;
+renderMetrics=function(){
+  wasDatesMetrics();const card=$('pw-metrics').querySelector('[data-metric="was"]');if(card){const small=document.createElement('small');small.className='pw-was-source-dates';small.textContent=wasPriceDateLabel();small.title=wasPriceDateDetail();card.append(small);}highlightWasPriceDates();
+};
+const wasDatesRecords=renderRecords;
+renderRecords=function(){wasDatesRecords();highlightWasPriceDates();};
+
+const REFERENCE_TYPES={direct:'刷参考价',coupon:'刷参考价 · 挂 Coupon',code:'刷参考价 · 挂 CODE'};
+const referenceMethodId=mode=>mode==='coupon'?'reference-coupon':mode==='code'?'reference-code':'reference-price';
+const referenceIdMethod=id=>id==='reference-coupon'?'coupon':id==='reference-code'?'code':id==='reference-price'?'direct':null;
+const referenceCodeIds=new Set(['code','reference-code']);
+for(const rule of [{id:'code',name:'CODE',activity:'CODE',minDays:1,maxDays:366,cooldown:0},{id:'reference-code',name:REFERENCE_TYPES.code,activity:REFERENCE_TYPES.code,minDays:1,maxDays:366,cooldown:0}])if(!PLANNING_ONLY_RULES.some(item=>item.id===rule.id))PLANNING_ONLY_RULES.push(rule);
+for(const type of Object.values(REFERENCE_TYPES))for(const list of [PROMO_TYPES,BUILTIN_PROMO_TYPES])if(!list.includes(type))list.push(type);
+const referenceMethodsRule=planningRule;
+planningRule=function(id,rules=SCENARIOS){
+  if(id==='reference-coupon'){const coupon=rules.find(rule=>rule.id==='coupon');return coupon?{...coupon,id,name:REFERENCE_TYPES.coupon,activity:REFERENCE_TYPES.coupon}:null;}
+  return referenceMethodsRule(id,rules);
+};
+function referenceRecordMethod(row){
+  const type=String(row?.type||'');if(!type.startsWith('刷参考价'))return null;
+  const detail=recordNoteParts(row.note).detail;
+  return /coupon/i.test(type)||/挂\s*coupon\s*成交/i.test(detail)?'coupon':/code/i.test(type)||/挂\s*code\s*成交/i.test(detail)?'code':'direct';
+}
+function referenceMethodNote(note,status,mode){
+  const detail=recordNoteParts(note).detail.replace(/(?:[；;]\s*)?挂\s*(?:coupon|code)\s*成交\s*(?:[；;]\s*)?/ig,'；').replace(/^[；;\s]+|[；;\s]+$/g,'');
+  return recordNoteText(status,[detail,mode==='direct'?'':mode==='coupon'?'挂coupon成交':'挂code成交'].filter(Boolean).join('；'));
+}
+const referenceMethodsRows=allRows;
+allRows=function(){return referenceMethodsRows().map(row=>{const mode=referenceRecordMethod(row);return mode?{...row,type:REFERENCE_TYPES[mode]}:row;});};
+const referenceMethodsCheck=simulationCheck;
+simulationCheck=function(history,timing,event,config){
+  const mode=referenceIdMethod(event.ruleId);
+  if(mode==='coupon'){
+    const result=referenceMethodsCheck(history,timing,{...event,ruleId:'coupon',nonPrime:config.listPrice},config);
+    result.ruleId=event.ruleId;result.rule=planningRule(event.ruleId,config.rules);result.type=REFERENCE_TYPES.coupon;result.referenceMode='coupon';result.nonPrime=parseMoney(config.listPrice);
+    if(parseMoney(config.listPrice)===null)result.checks.push('请设置当前ASIN的List Price');
+    result.notes.unshift(`挂价 ${money(parseMoney(config.listPrice))}；券后成交价 ${money(result.price)}；价格与时长沿用当前 Coupon 规则。`);result.ok=!result.checks.length;return result;
+  }
+  const result=referenceMethodsCheck(history,timing,event,config);
+  if(referenceCodeIds.has(event.ruleId)){
+    const duration=validDate(event.start)&&validDate(event.end)?daysBetween(event.start,event.end)+1:0;
+    if(duration>=1&&duration<=366)result.checks=result.checks.filter(message=>message!=='执行日期需为1–90天');
+    result.type=mode?REFERENCE_TYPES.code:'CODE';result.rule=planningRule(event.ruleId,config.rules);result.cap=null;result.calc={rules:[],missing:[],resultFormula:'手动填写 CODE 成交价'};result.notes=['CODE 成交价手动填写；未设置额外折扣、活动间隔或提报规则。'];result.submission=null;
+    if(mode==='code'){result.nonPrime=parseMoney(config.listPrice);result.referenceMode='code';if(result.nonPrime===null)result.checks.push('请设置当前ASIN的List Price');}
+    result.ok=!result.checks.length;
+  }return result;
+};
+const referenceMethodsHistory=simulationHistory;
+simulationHistory=function(rows,events,config={}){
+  const result=referenceMethodsHistory(rows,events,config),byId=new Map(events.map(event=>[event.id,event]));
+  return result.map(row=>{const event=byId.get(row._stageId),mode=referenceIdMethod(event?.ruleId);if(!event)return row;return mode&&mode!=='direct'?{...row,list:parseMoney(config.listPrice),type:REFERENCE_TYPES[mode],event:REFERENCE_TYPES[mode],eventPrice:row.price}:event.ruleId==='code'?{...row,type:'CODE',event:'CODE',eventPrice:row.price}:row;});
+};
+const referenceMethodsEvaluate=evaluateStages;
+evaluateStages=function(rows,events,config){const result=referenceMethodsEvaluate(rows,events,config);for(const event of result)if(event.ruleId==='code')event.referenceHealth=null;return result;};
+const referenceMethodsArrange=arrangeFullRange;
+arrangeFullRange=function(rows,types,config,start,end,options={}){
+  const id=referenceMethodId(config.referenceMethod),mapped=types.map(type=>type==='reference-price'?id:type),prices={...(options.prices||{})};
+  if(id!=='reference-price'&&types.includes('reference-price'))prices[id]=parseMoney(config.referenceTargetPrice);
+  return referenceMethodsArrange(rows,mapped,config,start,end,{...options,prices});
+};
+const referenceMethodsPreview=planPreview;
+planPreview=function(rows,asin,events){
+  const result=referenceMethodsPreview(rows,asin,events);
+  for(const event of events){if(event.selected===false||!event.ok)continue;const mode=referenceIdMethod(event.ruleId);if(!mode&&event.ruleId!=='code')continue;
+    const update=after=>{if(after.date<event.start||after.date>event.end)return;after.type=mode?REFERENCE_TYPES[mode]:'CODE';after.event=mode==='direct'?'':after.type;after.eventPrice=mode==='direct'?null:after.price;if(mode){after.list=event.inputs.B;after.note=referenceMethodNote(after.note,'plan',mode);}};
+    for(const row of result.additions)update(row);for(const item of result.updates)update(item.after);
+  }return result;
+};
+const referenceMethodsRecordRule=phaseRecordRule;
+phaseRecordRule=function(row){const mode=referenceRecordMethod(row);return mode?planningRule(referenceMethodId(mode),state.rules):String(row.type).toUpperCase()==='CODE'?planningRule('code',state.rules):referenceMethodsRecordRule(row);};
+const referenceMethodsBatch=batchRecordChanges;
+batchRecordChanges=function(rows,ids,asin,changes,today=TODAY){
+  const patches=referenceMethodsBatch(rows,ids,asin,changes,today),mode=referenceRecordMethod({type:changes.type,note:''});if(!mode)return patches;
+  const byId=new Map(rows.map(row=>[row.id,row])),defaults=recordDefaultPrices(asin);
+  for(const item of patches){const row=byId.get(item.id),next={...row,...item.patch};if(parseMoney(next.list)===null&&defaults.list!==null)item.patch.list=defaults.list;item.patch.note=referenceMethodNote(next.note,recordStatus(next,today),mode);if(mode!=='direct'){item.patch.event=REFERENCE_TYPES[mode];item.patch.eventPrice=parseMoney(next.price);}else{item.patch.event='';if(!Object.hasOwn(item.patch,'eventPrice'))item.patch.eventPrice=null;}}
+  return patches;
+};
+
+const referenceMethodsPlannerRules=plannerRules;
+plannerRules=function(){const rules=referenceMethodsPlannerRules(),coupon=planningRule('reference-coupon',state.rules);return coupon?[...rules,coupon]:rules;};
+const referenceMethodsGroup=demoGroup;
+demoGroup=function(rule){return rule.id==='code'?'coupon':referenceIdMethod(rule.id)?'daily':referenceMethodsGroup(rule);};
+const referenceMethodsPriceKind=plannerPriceKind;
+plannerPriceKind=function(id){return ['reference-coupon','reference-code'].includes(id)?'price':referenceMethodsPriceKind(id);};
+function currentReferenceMethod(){return blockPlannerDrafts[state.activeAsin]?.referenceMethod||state.products?.[state.activeAsin]?.referenceMethod||'direct';}
+function currentReferenceTarget(){return $('pw-reference-target')?.value??blockPlannerDrafts[state.activeAsin]?.referenceTargetPrice??state.products?.[state.activeAsin]?.referenceTargetPrice??blockPlannerDrafts[state.activeAsin]?.price??'';}
+const referenceMethodsInputPrice=plannerInputPrice;
+plannerInputPrice=function(id){return ['reference-coupon','reference-code'].includes(id)?currentReferenceTarget():referenceMethodsInputPrice(id);};
+const referenceMethodsConfig=plannerConfig;
+plannerConfig=function(){return {...referenceMethodsConfig(),referenceMethod:currentReferenceMethod(),referenceTargetPrice:currentReferenceTarget()};};
+const referenceMethodsPriceValue=blockPriceValue,referenceMethodsPriceTitle=blockPriceTitle;
+blockPriceValue=function(event){return referenceCodeIds.has(event.ruleId)?event.price:referenceMethodsPriceValue(event);};
+blockPriceTitle=function(event){return referenceCodeIds.has(event.ruleId)?'手动 CODE 价':referenceMethodsPriceTitle(event);};
+function syncReferenceMethods(){
+  const panel=$('pw-planner');if(!panel)return;
+  const manualId=$('pw-m-ruleId')?.value,manual=state.plannerMode==='manual',hasReference=manual?!!referenceIdMethod(manualId):!!panel.querySelector('[data-planner-rule="reference-price"]:checked'),mode=manual?referenceIdMethod(manualId)||currentReferenceMethod():currentReferenceMethod();
+  let box=$('pw-reference-method-controls');
+  if(!box){const host=panel.querySelector('.pw-planner-price-fields');if(!host)return;host.insertAdjacentHTML('beforeend',`<div id="pw-reference-method-controls" class="pw-reference-method-controls"><label id="pw-reference-method-label">刷参考价方式<select id="pw-reference-method">${option('direct','直接挂参考价',mode)}${option('coupon','挂 Coupon',mode)}${option('code','挂 CODE',mode)}</select></label><label id="pw-reference-target-label">优惠后成交价<input type="number" id="pw-reference-target" min="0.01" step="0.01" value="${escapeHtml(currentReferenceTarget())}"></label></div>`);box=$('pw-reference-method-controls');}
+  box.hidden=!hasReference;$('pw-reference-method').value=mode;$('pw-reference-method-label').hidden=manual;$('pw-reference-target-label').hidden=mode==='direct';$('pw-reference-target').disabled=mode==='direct'||!hasReference;
+  const reference=$('pw-p-reference');if(reference)reference.closest('label').hidden=!hasReference;
+  if(manual){const nonPrime=$('pw-m-nonPrime');if(nonPrime)nonPrime.closest('label').hidden=hasReference||referenceCodeIds.has(manualId);if(hasReference)$('pw-p-price')?.closest('label').setAttribute('hidden','');}
+  if(manual&&hasReference&&mode!=='direct'){$('pw-m-targetPrice').value=currentReferenceTarget();$('pw-m-targetPrice').readOnly=false;}
+}
+const referenceMethodsPriceAccess=syncPlannerPriceAccess;
+syncPlannerPriceAccess=function(){referenceMethodsPriceAccess();syncReferenceMethods();};
+const referenceMethodsPlanner=renderPlanner;
+renderPlanner=function(){
+  referenceMethodsPlanner();for(const id of ['reference-coupon','reference-code'])root.querySelector(`[data-planner-rule="${id}"]`)?.closest('label')?.remove();
+  if(proposalEvents.some(event=>['reference-coupon','reference-code'].includes(event.ruleId))){const input=root.querySelector('[data-planner-rule="reference-price"]');if(input)input.checked=true;}
+  syncReferenceMethods();
+};
+const referenceMethodsRowsRender=renderProposalTable;
+renderProposalTable=function(){referenceMethodsRowsRender();syncReferenceMethods();const stages=new Map(proposalEvents.map(event=>[event.id,event]));for(const row of root.querySelectorAll('[data-stage-row]')){const event=stages.get(row.dataset.stageRow),mode=referenceIdMethod(event?.ruleId);if(mode&&mode!=='direct'&&!row.querySelector('.pw-reference-method-price'))row.querySelector('.pw-sim-price')?.insertAdjacentHTML('beforeend',`<small class="pw-reference-method-price">挂价 ${money(parseMoney(state.listPrice))}</small>`);}};
+const referenceMethodsMessage=rangeUpdateMessage;
+rangeUpdateMessage=function(events){return referenceMethodsMessage(events);};
+const referenceMethodsConditions=simConditionItems;
+simConditionItems=function(event){const items=referenceMethodsConditions(event),mode=referenceIdMethod(event.ruleId);if(mode&&mode!=='direct'&&event.referenceHealth?.risk)items.push({kind:'progress',code:'reference-method',text:'挂价与优惠后成交价分开记录；优惠后成交价不等于 List Price 时，不自动计入9天参考价记录。'});return items;};
+const referenceMethodsBasis=plannerPriceBasis;
+plannerPriceBasis=function(event){const mode=referenceIdMethod(event.ruleId);return (mode&&mode!=='direct'?`<p class="pw-reference-method-basis"><b>${escapeHtml(REFERENCE_TYPES[mode])}</b> · 挂价 ${money(parseMoney(state.listPrice))} · 优惠后成交价 <b>${money(event.price)}</b>${mode==='coupon'?' · 沿用价格计算器 Coupon 规则':' · 手填价格，无额外折扣规则'}</p>`:'')+referenceMethodsBasis(event);};
+const referenceMethodsRecordsRender=renderRecords;
+renderRecords=function(){referenceMethodsRecordsRender();const byId=new Map(allRows().map(row=>[row.id,row]));for(const tr of $('pw-records').querySelectorAll('tr[data-record]')){const row=byId.get(tr.dataset.record);if(referenceRecordMethod(row)==='coupon'&&!tr.querySelector('[data-reference-coupon]'))tr.querySelector('[data-record-field="note"]')?.insertAdjacentHTML('afterend',recordCouponControl(row.id,true,!maintenance||publishing));}};
+const referenceMethodsEditorCoupon=recordEditorCoupon;
+recordEditorCoupon=function(){referenceMethodsEditorCoupon();const mode=referenceRecordMethod({type:$('pw-edit-type')?.value,note:''}),input=$('pw-edit-reference-coupon');if(input){input.closest('.pw-record-coupon-editor').hidden=!mode||mode==='code';input.checked=mode==='coupon';}};
+const referenceMethodsApplyEditor=applyEditor;
+applyEditor=function(){const type=$('pw-edit-type')?.value,mode=referenceRecordMethod({type,note:''});if(mode){$('pw-edit-note').value=recordNoteParts(referenceMethodNote($('pw-edit-note').value,$('pw-edit-status').value,mode)).detail;if(!$('pw-edit-list').value)$('pw-edit-list').value=recordDefaultPrices($('pw-edit-asin').value.trim().toUpperCase()).list??'';if(mode!=='direct')$('pw-edit-eventPrice').value=$('pw-edit-price').value;}return referenceMethodsApplyEditor();};
+function referenceStoreSettings(){const draft=blockPlannerDrafts[state.activeAsin]||={};draft.referenceMethod=$('pw-reference-method')?.value||currentReferenceMethod();draft.referenceTargetPrice=currentReferenceTarget();if(maintenance&&!publishing){Object.assign(state.products[state.activeAsin],{referenceMethod:draft.referenceMethod,referenceTargetPrice:draft.referenceTargetPrice});persist('保存刷参考价方式');}}
+window.addEventListener('change',event=>{
+  const target=event.target;if(!root.contains(target))return;
+  if(target.dataset.referenceCoupon){event.stopImmediatePropagation();if(!canEdit())return;const row=allRows().find(row=>row.id===target.dataset.referenceCoupon);if(!row)return;const mode=target.checked?'coupon':'direct';for(const item of batchRecordChanges([row],[row.id],rowAsin(row),{type:REFERENCE_TYPES[mode]}))for(const [key,value]of Object.entries(item.patch))updateRecord(item.id,key,value);renderAll();persist('对齐刷参考价方式');return;}
+  if(target.id==='pw-edit-reference-coupon'){event.stopImmediatePropagation();const mode=target.checked?'coupon':'direct';$('pw-edit-type').value=REFERENCE_TYPES[mode];$('pw-edit-note').value=recordNoteParts(referenceMethodNote($('pw-edit-note').value,$('pw-edit-status').value,mode)).detail;recordEditorCoupon();return;}
+  if(target.id==='pw-reference-method'){
+    event.stopImmediatePropagation();const selected=[...root.querySelectorAll('[data-planner-rule]:checked')].map(input=>input.dataset.plannerRule);referenceStoreSettings();const ruleId=referenceMethodId(target.value);for(const stage of proposalEvents.filter(stage=>referenceIdMethod(stage.ruleId))){stage.ruleId=ruleId;stage.targetPrice=ruleId==='reference-price'?parseMoney(state.listPrice):parseMoney(currentReferenceTarget());const rule=planningRule(ruleId,state.rules);if(daysBetween(stage.start,stage.end)+1>plannerRuleMaxDays(rule))stage.end=addDays(stage.start,plannerRuleMaxDays(rule)-1);}rangeOmittedAdvice=null;applicationPreview=null;renderPlanner();for(const input of root.querySelectorAll('[data-planner-rule]'))input.checked=selected.includes(input.dataset.plannerRule);syncPlannerPriceAccess();return;
+  }
+},true);
+root.addEventListener('input',event=>{if(event.target.id==='pw-reference-target'){referenceStoreSettings();syncReferenceMethods();}},true);
+root.addEventListener('change',event=>{if(event.target.id==='pw-reference-target'){referenceStoreSettings();renderProposalTable();}if(event.target.dataset.plannerRule)syncReferenceMethods();},true);
+
+// Business policy supplied by the user on 2026-12-02; calculated from daily records.
+function wasAlwaysExcluded(row){
+  const text=[row.type,row.event].filter(Boolean).join(' ');
+  return /(黑五|黑色星期五|black\s*friday|旺季|prime\s*day|prime-day|会员日|秋促|秋季促销|买\s*(?:[xX]|\d+|一|二|两)\s*赠\s*(?:[xX]|\d+|一|二|两)|买\s*[xX]\s*送\s*[xX]|buy\s*\S+\s*(?:get|gift)\s*\S+|BOGO|订购省|subscribe\s*(?:&|and)?\s*save|量身定制|定制优惠券|tailored\s*(?:coupon|promotion)|brand\s*tailored)/i.test(text);
+}
+function wasPricePolicy(daily,options={}){
+  const anchor=options.anchor,nonPromoPrice=parseMoney(options.currentNonPromoPrice),field=options.offerField;
+  const window=daily.filter(row=>validDate(row.date)&&row.date<=anchor&&row.date>=addDays(anchor,-89)&&parseMoney(row.price)!==null),offers=field&&nonPromoPrice!==null?window.filter(row=>parseMoney(row[field])!==null):[];
+  const lowPriceDays=offers.filter(row=>Math.round(parseMoney(row[field])*100)<Math.round(nonPromoPrice*100)).length;
+  const effective=anchor>='2026-05-18',includePromotions=effective&&lowPriceDays>45;
+  const alwaysExcluded=window.filter(wasAlwaysExcluded),promotionExcluded=window.filter(row=>!wasAlwaysExcluded(row)&&isPromotion(row)&&!includePromotions);
+  const rows=window.filter(row=>!wasAlwaysExcluded(row)&&(includePromotions||!isPromotion(row))).sort((left,right)=>Math.round(parseMoney(left.price)*100)-Math.round(parseMoney(right.price)*100)||left.date.localeCompare(right.date)||String(left.id).localeCompare(String(right.id)));
+  const ordered=rows.map(row=>Math.round(parseMoney(row.price)*100)),n=ordered.length,value=n?(n%2?ordered[(n-1)/2]:(ordered[n/2-1]+ordered[n/2])/2)/100:null;
+  return {value,rows,ordered,total:window.length,alwaysExcluded,promotionExcluded,lowPriceDays,offerDays:offers.length,currentNonPromoPrice:nonPromoPrice,includePromotions,effective,exceptionUncertain:effective&&!includePromotions&&(nonPromoPrice===null||!field||offers.length<90),offerField:field||null};
+}
+
+function wasNonPromoValue(rows,options={}){
+  const configured=parseMoney(options.currentNonPromoPrice);if(configured!==null)return configured;
+  const recent=rows.filter(row=>row.date<=options.anchor&&!isPromotion(row)&&!wasAlwaysExcluded(row)&&parseMoney(row.price)!==null).sort((left,right)=>right.date.localeCompare(left.date))[0];return parseMoney(recent?.price);
+}
+function wasPlannerPolicy(daily,config={}){return wasPricePolicy(daily,{anchor:config.anchor,currentNonPromoPrice:wasNonPromoValue(daily,config),offerField:'list'});}
+const wasPolicyOriginalStats=getStats;
+getStats=function(rows,settings={}){
+  const stats=wasPolicyOriginalStats(rows,settings),asin=rows[0]?rowAsin(rows[0]):state.activeAsin,currentNonPromoPrice=settings.currentNonPromoPrice??state.products?.[asin]?.regularPrice;
+  const policy=wasPlannerPolicy(stats.w90,{anchor:stats.anchor,currentNonPromoPrice});return {...stats,was:policy.value,ordered:policy.ordered,wasPolicy:policy};
+};
+const wasPolicyOriginalConfig=plannerConfig;
+plannerConfig=function(){return {...wasPolicyOriginalConfig(),currentNonPromoPrice:parseMoney(state.products?.[state.activeAsin]?.regularPrice)??parseMoney(blockPlannerDrafts[state.activeAsin]?.regular)};};
+const wasPolicyOriginalCheck=simulationCheck;
+simulationCheck=function(history,timing,event,config){
+  const result=wasPolicyOriginalCheck(history,timing,event,config),cutoff=addDays(event.start,-1),policy=wasPlannerPolicy(plannerDaily(history,cutoff),{...config,anchor:cutoff});result.wasPolicy=policy;
+  if(result.simulationInputs?.C){const evidence=result.simulationInputs.C;result.simulationInputs.C={...evidence,actual:policy.rows.filter(row=>row._simSource==='actual').length,planned:policy.rows.filter(row=>row._simSource!=='actual').length,excluded:policy.alwaysExcluded.length+policy.promotionExcluded.length,dates:policy.rows.map(row=>({date:row.date,price:row.price,source:row._simSource,stageId:row._stageId,type:row.type}))};}
+  result.notes=result.notes.map(note=>/^Was/.test(note)&&parseMoney(event.was)===null?`Was按${policy.includePromotions?'包含普通促销':'排除促销'}的90天实际＋计划记录估算；旺季及特殊促销始终排除。`:note);return result;
+};
+const wasPolicyOriginalSources=wasPriceSources;
+wasPriceSources=function(stats=currentStats){return wasPolicyOriginalSources(stats?.wasPolicy?{...stats,w90:stats.wasPolicy.rows}:stats);};
+const wasPolicyOriginalDetail=wasPriceDateDetail;
+wasPriceDateDetail=function(stats=currentStats){
+  const policy=stats?.wasPolicy;if(!policy)return wasPolicyOriginalDetail(stats);
+  const source=wasPriceSources(stats),eligible=policy.rows.length,excluded=policy.alwaysExcluded.length+policy.promotionExcluded.length;
+  const lines=[`统计 ${dateText(addDays(stats.anchor,-89))}—${dateText(stats.anchor)}：纳入 ${eligible} 天，排除 ${excluded} 天（普通促销 ${policy.promotionExcluded.length} 天；旺季／特殊促销 ${policy.alwaysExcluded.length} 天）。`,policy.includePromotions?`挂价低于平销价 ${money(policy.currentNonPromoPrice)} 共 ${policy.lowPriceDays}/90 天，超过45天：已纳入普通促销价。`:`挂价低于平销价 ${money(policy.currentNonPromoPrice)} 共 ${policy.lowPriceDays}/90 天：按默认口径排除促销价。`];
+  if(policy.exceptionUncertain)lines.push(`有挂价记录 ${policy.offerDays}/90 天；缺失日期不推算，当前无法据此确认超过45天。`);
+  if(source.total){const ranked=source.rows.map(item=>`第${item.rank}条 ${dateText(item.row.date)} ${money(parseMoney(item.row.price))}`).join('；');lines.push(ranked+'。Was Price = '+(source.even?'（'+source.rows.map(item=>money(parseMoney(item.row.price))).join(' + ')+'）÷ 2 = ':'')+money(stats.was)+'。');}else lines.push('暂无符合口径的实际记录，Was Price 留空。');
+  lines.push('同价按日期先后定位；仅按每日价格记录估算，计划不计入本看板。');return lines.join('\n');
+};
+const wasPolicyOriginalMetrics=renderMetrics;
+renderMetrics=function(){
+  wasPolicyOriginalMetrics();const card=$('pw-metrics').querySelector('[data-metric="was"]'),policy=currentStats?.wasPolicy;
+  if(card&&policy){card.querySelector('.pw-metric-foot').textContent=`${policy.rows.length} 天纳入 · ${policy.alwaysExcluded.length+policy.promotionExcluded.length} 天排除`;const note=document.createElement('small');note.className='pw-was-policy-note';note.textContent=policy.includePromotions?'低价超过45天，已纳入普通促销':'默认排除促销价';card.append(note);}
+};
+const wasPolicyOriginalBasis=plannerPriceBasis;
+plannerPriceBasis=function(event){const policy=event.wasPolicy;return (policy&&parseMoney(event.was)===null?`<p class="pw-small pw-was-policy-basis">Was：${policy.rows.length}天纳入，排除${policy.alwaysExcluded.length+policy.promotionExcluded.length}天；${policy.includePromotions?'低价超过45天，纳入普通促销':'普通促销排除'}；旺季／特殊促销始终排除。</p>`:'')+wasPolicyOriginalBasis(event);};
+calculatorExclusionNote=function(){return 'D/E 排除黑五、会员日／秋促。Was 默认排除促销；挂价低于平销价超过45/90天时纳入普通促销，旺季及特殊促销始终排除。';};
 
 renderAll();root.hidden=false;document.getElementById('pw-boot').hidden=true;renderSyncStatus();setSaveStatus(keepLocalView?'已载入本机保存的数据':online.mode==='offline'?'离线缓存数据':'共享CSV已载入');
 if(globalThis.ResizeObserver){let last=0;new ResizeObserver(entries=>{const width=entries[0].contentRect.width;if(Math.abs(width-last)>1){last=width;renderChart();}}).observe($('pw-chart'));}
