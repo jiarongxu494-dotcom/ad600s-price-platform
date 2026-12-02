@@ -268,7 +268,7 @@ function getStats(rows,settings={}) {
   const min=(arr)=>arr.length?Math.min(...arr.map(r=>r.price)):null;
   return {anchor,listPrice,was,low30:min(w30),low60:min(w60),regular30:min(w30.filter(r=>!r.promotion)),
     daily,w90,w30,w60,regularDays:w30.filter(r=>!r.promotion),
-    matches:w90.filter(r=>listPrice!==null&&Math.round(r.price*100)===Math.round(listPrice*100)),
+    matches:w90.filter(r=>referenceEqual(referenceRecordPrice(r),listPrice)),
     conflicts:conflicts.filter(d=>d>=addDays(anchor,-89)&&d<=anchor).sort(),
     planCount:rows.filter(r=>recordStatus(r,today)==='plan').length,
     actualCount:actual.length,
@@ -300,7 +300,7 @@ function getReferenceDetection(rows,settings={}) {
     }
   }
   days.sort((a,b)=>a.date.localeCompare(b.date));
-  const matches=days.filter(row=>actual.listPrice!==null&&Math.round(row.price*100)===Math.round(actual.listPrice*100));
+  const matches=days.filter(row=>referenceEqual(referenceRecordPrice(row),actual.listPrice));
   return {anchor:actual.anchor,listPrice:actual.listPrice,includePlans,days,matches,
     actualDays:days.filter(row=>row.status==='actual'),planDays:days.filter(row=>row.status==='plan'),
     actualMatches:matches.filter(row=>row.status==='actual'),planMatches:matches.filter(row=>row.status==='plan'),
@@ -503,7 +503,7 @@ function plainStageCheck(rows,event,config){
   if(price===null)checks.push(reference?'请设置当前ASIN的List Price':'请填写平销售价');
   const floor=parseMoney(config.floor);if(floor!==null&&price!==null&&price<floor)checks.push('计划价低于MAP价 '+floor.toFixed(2));
   if(rows.some(r=>r.date>=event.start&&r.date<=event.end&&recordStatus(r,config.today||TODAY)==='actual'))checks.push('区间包含实际记录');
-  const before=plannerDaily(config.priceHistory||rows,event.end).filter(r=>r.date>=addDays(event.end,-89)),matches=before.filter(r=>parseMoney(r.price)===parseMoney(config.listPrice)),same=new Set(matches.map(r=>r.date));
+  const before=plannerDaily(config.priceHistory||rows,event.end).filter(r=>r.date>=addDays(event.end,-89)),matches=before.filter(r=>referenceEqual(referenceRecordPrice(r),config.listPrice)),same=new Set(matches.map(r=>r.date));
   let gained=0;if(price!==null&&price===parseMoney(config.listPrice))for(let d=event.start;d<=event.end&&duration<=90;d=addDays(d,1))if(d>=addDays(event.end,-89)&&!same.has(d))gained++;
   return {...event,type:reference?'刷参考价':'平销',rule,cap:reference?price:null,price,inputs:{B:parseMoney(config.listPrice),G:latestNonPrime(config.priceHistory||rows,addDays(event.start,-1))},calc:{resultFormula:reference?'List Price B':'手动平销售价',rules:[]},notes:[reference?`截至${event.end}的90天窗口，预计新增${gained}个匹配日期，合计${same.size+gained}/9天（${same.size+gained>=9?'达到':'未达到'}模拟匹配天数）；不保证平台资格。`:'按手动日常售价安排。'],referenceForecast:{before:same.size,gained,total:same.size+gained},interval:null,checks,ok:!checks.length};
 }
@@ -613,13 +613,32 @@ function getStats(rows,settings={}){
   for(const r of actual){if(r.date>anchor||parseMoney(r.price)===null)continue;(groups.get(r.date)||groups.set(r.date,[]).get(r.date)).push(r);}
   const conflicts=[],daily=[];for(const [date,items] of groups){const cents=[...new Set(items.map(r=>Math.round(parseMoney(r.price)*100)))];if(cents.length!==1){conflicts.push(date);continue;}daily.push({...items.find(isMajorPromotion)||items[0],price:cents[0]/100,promotion:items.some(isPromotion),duplicateCount:items.length});}
   daily.sort((a,b)=>a.date.localeCompare(b.date));const within=n=>daily.filter(r=>r.date>=addDays(anchor,1-n)&&r.date<=anchor),w90=within(90),w30=within(30),w60=within(60),majorExcluded30=w30.filter(isMajorPromotion),majorExcluded60=w60.filter(isMajorPromotion),low30Days=w30.filter(r=>!isMajorPromotion(r)),low60Days=w60.filter(r=>!isMajorPromotion(r)),ordered=w90.map(r=>Math.round(r.price*100)).sort((a,b)=>a-b),n=ordered.length,was=n?(n%2?ordered[(n-1)/2]:(ordered[n/2-1]+ordered[n/2])/2)/100:null,min=arr=>arr.length?Math.min(...arr.map(r=>r.price)):null;
-  return {anchor,listPrice,was,low30:min(low30Days),low60:min(low60Days),regular30:min(w30.filter(r=>!r.promotion)),daily,w90,w30,w60,low30Days,low60Days,majorExcluded30,majorExcluded60,regularDays:w30.filter(r=>!r.promotion),matches:w90.filter(r=>listPrice!==null&&Math.round(r.price*100)===Math.round(listPrice*100)),conflicts:conflicts.filter(d=>d>=addDays(anchor,-89)&&d<=anchor).sort(),planCount:rows.filter(r=>recordStatus(r,today)==='plan').length,actualCount:actual.length,pendingCount:rows.filter(r=>recordStatus(r,today)==='pending').length,plannedInWindow:rows.filter(r=>recordStatus(r,today)==='plan'&&r.date>=addDays(anchor,-89)&&r.date<=anchor),ordered};
+  return {anchor,listPrice,was,low30:min(low30Days),low60:min(low60Days),regular30:min(w30.filter(r=>!r.promotion)),daily,w90,w30,w60,low30Days,low60Days,majorExcluded30,majorExcluded60,regularDays:w30.filter(r=>!r.promotion),matches:w90.filter(r=>referenceEqual(referenceRecordPrice(r),listPrice)),conflicts:conflicts.filter(d=>d>=addDays(anchor,-89)&&d<=anchor).sort(),planCount:rows.filter(r=>recordStatus(r,today)==='plan').length,actualCount:actual.length,pendingCount:rows.filter(r=>recordStatus(r,today)==='pending').length,plannedInWindow:rows.filter(r=>recordStatus(r,today)==='plan'&&r.date>=addDays(anchor,-89)&&r.date<=anchor),ordered};
 }
 
 
 // Reference eligibility is simulated independently from actual-only promotion formulas.
 const REFERENCE_WINDOW=90,REFERENCE_REQUIRED=9;
 function referenceEqual(left,right){const a=parseMoney(left),b=parseMoney(right);return a!==null&&b!==null&&Math.round(a*100)===Math.round(b*100);}
+// Reference qualification uses the displayed price for Coupon records only.
+// Keep transaction prices unchanged for Was Price, minimums and activity formulas.
+function referenceCouponRecord(row){
+  return referenceRecordMethod(row)==='coupon'||/^coupon$/i.test(String(row?.type||row?.event||'').trim());
+}
+function referenceRecordPrice(row){return parseMoney(referenceCouponRecord(row)?row.list:row.price);}
+function referenceEventPrice(event,config){
+  if(Object.hasOwn(event,'_referenceRecordPrice'))return parseMoney(event._referenceRecordPrice);
+  if(['reference-price','reference-coupon'].includes(event.ruleId))return parseMoney(config.listPrice);
+  if(event.ruleId==='coupon'||/^coupon$/i.test(String(event.rule?.activity||'')))return parseMoney(event.nonPrime)??parseMoney(event.inputs?.G);
+  return parseMoney(event.price)??parseMoney(event.targetPrice);
+}
+function referenceDayPriceText(row){return referenceCouponRecord(row)?'挂价 '+money(parseMoney(row.list))+' · 券后 '+money(parseMoney(row.price)):money(parseMoney(row.price));}
+function referenceMaintenanceSlots(rows,config,start,end,id,prices){
+  const slots=referenceReservations(rows,config,start,end),max=plannerRuleMaxDays(planningRule(id,config.rules)),result=[];
+  for(const slot of slots)for(let date=slot.start;date<=slot.end;date=addDays(date,max)){const last=addDays(date,max-1);result.push({...slot,id:slot.id+'-'+result.length,ruleId:id,start:date,end:last<slot.end?last:slot.end,targetPrice:id==='reference-price'?parseMoney(config.listPrice):parseMoney(prices[id])});}
+  return result;
+}
+
 function referenceActual(rows,config){
   const today=config.today||TODAY;
   return plannerDaily(rows.filter(row=>row.date<=today&&recordStatus(row,today)==='actual'),today);
@@ -630,10 +649,10 @@ function referencePeriods(days,predicate){
   return groups;
 }
 function projectReference(rows,events,config,start,end){
-  const listPrice=parseMoney(config.listPrice),today=config.today||TODAY,actual=referenceActual(rows,config),daily=new Map(actual.map(row=>[row.date,{date:row.date,price:parseMoney(row.price),source:'actual'}]));
+  const listPrice=parseMoney(config.listPrice),today=config.today||TODAY,actual=referenceActual(rows,config),daily=new Map(actual.map(row=>[row.date,{date:row.date,price:referenceRecordPrice(row),source:'actual'}]));
   const usable=events.filter(event=>event.selected!==false&&event.ok!==false&&validDate(event.start)&&validDate(event.end)&&event.end>=event.start&&daysBetween(event.start,event.end)<=366);
   for(const event of usable){
-    const price=event.ruleId==='reference-price'?listPrice:parseMoney(event.price)??parseMoney(event.targetPrice);
+    const price=referenceEventPrice(event,config);
     if(price===null)continue;
     for(let date=event.start;date<=event.end;date=addDays(date,1))if((date>today||config.allowPastPlans)&&!daily.has(date))daily.set(date,{date,price,source:'plan'});
   }
@@ -659,8 +678,8 @@ function projectReference(rows,events,config,start,end){
 }
 function referenceReservations(rows,config,start,end){
   if(!validDate(start)||!validDate(end)||end<start||daysBetween(start,end)>366||parseMoney(config.listPrice)===null||parseMoney(config.floor)>parseMoney(config.listPrice))return [];
-  const matched=new Set(referenceActual(rows,config).filter(row=>referenceEqual(row.price,config.listPrice)).map(row=>row.date)),dates=[],blocked=new Set(config.blockedReferenceDates||[]);
-  for(const event of config.referencePlans||[]){if(event.selected===false||event.ok===false||!validDate(event.start)||!validDate(event.end)||daysBetween(event.start,event.end)>366||!referenceEqual(event.price??event.targetPrice,config.listPrice))continue;for(let date=event.start;date<=event.end;date=addDays(date,1))matched.add(date);}
+  const matched=new Set(referenceActual(rows,config).filter(row=>referenceEqual(referenceRecordPrice(row),config.listPrice)).map(row=>row.date)),dates=[],blocked=new Set(config.blockedReferenceDates||[]);
+  for(const event of config.referencePlans||[]){if(event.selected===false||event.ok===false||!validDate(event.start)||!validDate(event.end)||daysBetween(event.start,event.end)>366||!referenceEqual(referenceEventPrice(event,config),config.listPrice))continue;for(let date=event.start;date<=event.end;date=addDays(date,1))matched.add(date);}
   // Look one day ahead so an old match expiring tomorrow is replaced today.
   for(let date=start;date<=end;date=addDays(date,1)){
     const next=addDays(date,1),count=[...matched].filter(value=>value>=addDays(next,-89)&&value<=date).length;
@@ -1172,13 +1191,13 @@ evaluateStages=function(rows,events,config){
 };
 const simulationBaseProjection=projectReference;
 projectReference=function(rows,events,config,start,end){
-  const base=simulationBaseRows(rows,config),plans=base.filter(row=>row._simSource!=='actual'&&!events.some(event=>event.selected!==false&&event.start<=row.date&&event.end>=row.date)).map(row=>({id:'saved-'+row.id,start:row.date,end:row.date,price:row.price,selected:true,ruleId:referenceEqual(row.price,config.listPrice)?'reference-price':'regular-price'}));
+  const base=simulationBaseRows(rows,config),plans=base.filter(row=>row._simSource!=='actual'&&!events.some(event=>event.selected!==false&&event.start<=row.date&&event.end>=row.date)).map(row=>({id:'saved-'+row.id,start:row.date,end:row.date,price:row.price,_referenceRecordPrice:referenceRecordPrice(row),selected:true,ruleId:referenceEqual(referenceRecordPrice(row),config.listPrice)?'reference-price':'regular-price'}));
   return simulationBaseProjection(base,[...plans,...events],config,start,end);
 };
 referenceReservations=function(rows,config,start,end){
   if(!validDate(start)||!validDate(end)||end<start||daysBetween(start,end)>366||parseMoney(config.listPrice)===null||parseMoney(config.floor)>parseMoney(config.listPrice))return [];
-  const today=config.today||TODAY,from=config.reserveFrom||start,lower=config.allowPastPlans?from:from>today?from:addDays(today,1),base=simulationBaseRows(rows,config),actualDates=new Set(base.filter(row=>row._simSource==='actual').map(row=>row.date)),matched=new Set(base.filter(row=>referenceEqual(row.price,config.listPrice)).map(row=>row.date)),blocked=new Set([...(config.blockedReferenceDates||[]),...actualDates]),added=[];
-  for(const event of config.referencePlans||[]){if(event.selected===false||event.ok===false||!validDate(event.start)||!validDate(event.end)||daysBetween(event.start,event.end)>366)continue;for(let date=event.start;date<=event.end;date=addDays(date,1)){if(actualDates.has(date))continue;if(referenceEqual(event.price??event.targetPrice,config.listPrice))matched.add(date);else matched.delete(date);}}
+  const today=config.today||TODAY,from=config.reserveFrom||start,lower=config.allowPastPlans?from:from>today?from:addDays(today,1),base=simulationBaseRows(rows,config),actualDates=new Set(base.filter(row=>row._simSource==='actual').map(row=>row.date)),matched=new Set(base.filter(row=>referenceEqual(referenceRecordPrice(row),config.listPrice)).map(row=>row.date)),blocked=new Set([...(config.blockedReferenceDates||[]),...actualDates]),added=[];
+  for(const event of config.referencePlans||[]){if(event.selected===false||event.ok===false||!validDate(event.start)||!validDate(event.end)||daysBetween(event.start,event.end)>366)continue;for(let date=event.start;date<=event.end;date=addDays(date,1)){if(actualDates.has(date))continue;if(referenceEqual(referenceEventPrice(event,config),config.listPrice))matched.add(date);else matched.delete(date);}}
   // Work backwards before each deadline, so a promotion blocking the expiry day
   // can be handled by reference days arranged before that promotion starts.
   for(let date=start;date<=addDays(end,1);date=addDays(date,1)){
@@ -1202,16 +1221,16 @@ reorderStageDates=function(rows,events,config,start,end){
 // A bounded seed search protects distinct activity types before duration/repeats.
 arrangeFullRange=function(rows,types,config,start,end,options={}){
   const cfg={...config,allowPastPlans:config.allowPastPlans!==false,simStart:start,simEnd:end},base=simulationBaseRows(rows,cfg),prices=options.prices||{},preferred=Math.max(1,Number(options.days)||7),metas=[...new Set(types)].map((id,index)=>{const rule=planningRule(id,cfg.rules);return rule?{id,rule,index,min:plannerRuleMinDays(rule),max:plannerRuleMaxDays(rule),days:Math.min(preferred,plannerRuleMaxDays(rule)),domain:[]}:null;}).filter(Boolean);
-  const hasRegular=metas.some(meta=>meta.id==='regular-price'),hasReference=metas.some(meta=>meta.id==='reference-price'),fixed=hasReference?referenceReservations(base,cfg,start,end):[],regular=parseMoney(prices['regular-price']),timer=Date.now(),limit=Number(options.searchLimit)||3000;let serial=0,attempts=0,limited=false;
+  const hasRegular=metas.some(meta=>meta.id==='regular-price'),referenceId=metas.find(meta=>['reference-price','reference-coupon'].includes(meta.id))?.id,hasReference=!!referenceId,fixedSlots=hasReference?referenceMaintenanceSlots(base,cfg,start,end,referenceId,prices):[],fixed=fixedSlots.reduce((accepted,event)=>{const history=simulationHistory(base,accepted,cfg),checked=simulationCheck(history,[...base,...stageTimingRows(accepted,cfg)],event,cfg);if(checked.ok)accepted.push(event);return accepted;},[]),regular=parseMoney(prices['regular-price']),timer=Date.now(),limit=Number(options.searchLimit)||3000;let serial=0,attempts=0,limited=false;
   const make=(meta,date,duration)=>({id:'sim-'+(++serial),ruleId:meta.id,start:date,end:addDays(date,duration-1),targetPrice:meta.id==='reference-price'?parseMoney(cfg.listPrice):parseMoney(prices[meta.id]),selected:true,startTime:'08:00',hours:6});
   const supports=events=>{
     if(!hasRegular||regular===null||parseMoney(cfg.floor)>regular)return [];
     const groups=[];
-    for(let date=start;date<=end;date=addDays(date,1))if(!events.some(event=>event.start<=date&&event.end>=date)){
+    for(let date=start;date<=end;date=addDays(date,1))if(!events.some(event=>event.start<=date&&event.end>=date)&&!fixedSlots.some(event=>event.start<=date&&event.end>=date)){
       const previous=groups.at(-1);if(previous&&addDays(previous.end,1)===date&&daysBetween(previous.start,date)<90)previous.end=date;else groups.push({id:'support-'+date,ruleId:'regular-price',start:date,end:date,targetPrice:regular,selected:true});
     }return groups;
   };
-  const overlap=(event,events)=>events.some(other=>other.start<=event.end&&other.end>=event.start);
+  const overlap=(event,events)=>events.some(other=>other.start<=event.end&&other.end>=event.start)||!event.referenceMaintenance&&fixedSlots.some(other=>other.start<=event.end&&other.end>=event.start);
   const check=events=>evaluateStages(base,[...events,...supports(events)],cfg);
   const valid=events=>check(events).filter(event=>!event.id.startsWith('support-')).every(event=>event.ok);
   for(const meta of metas){
@@ -1220,11 +1239,11 @@ arrangeFullRange=function(rows,types,config,start,end,options={}){
       if(!staticChecks.length&&!overlap(event,fixed))meta.domain.push(date);
     }
   }
-  const active=metas.filter(meta=>meta.id!=='reference-price'&&meta.id!=='regular-price').sort((a,b)=>a.domain.length-b.domain.length||(/BD/.test(b.rule.activity)?1:0)-(/BD/.test(a.rule.activity)?1:0)||a.index-b.index);
+  const active=metas.filter(meta=>meta.id!==referenceId&&meta.id!=='reference-price'&&meta.id!=='regular-price').sort((a,b)=>a.domain.length-b.domain.length||(/BD/.test(b.rule.activity)?1:0)-(/BD/.test(a.rule.activity)?1:0)||a.index-b.index);
   let best=fixed.slice(),bestTypes=0;
   function reserve(index,placed){
     if(++attempts>limit||Date.now()-timer>1800){limited=true;return false;}
-    if(index===active.length){const evaluated=check(placed),ok=new Set(evaluated.filter(event=>event.ok).map(event=>event.id)),accepted=placed.filter(event=>ok.has(event.id)),count=new Set(accepted.filter(event=>event.ruleId!=='reference-price').map(event=>event.ruleId)).size;if(count>bestTypes||count===bestTypes&&accepted.length>best.length){best=accepted;bestTypes=count;}return count===active.length;}
+    if(index===active.length){const evaluated=check(placed),ok=new Set(evaluated.filter(event=>event.ok).map(event=>event.id));if(fixed.some(event=>!ok.has(event.id)))return false;const accepted=placed.filter(event=>ok.has(event.id)),count=new Set(accepted.filter(event=>!event.referenceMaintenance).map(event=>event.ruleId)).size;if(count>bestTypes||count===bestTypes&&accepted.length>best.length){best=accepted;bestTypes=count;}return count===active.length;}
     const meta=active[index];
     for(const date of meta.domain){const event=make(meta,date,meta.min);if(overlap(event,placed))continue;const combined=[...placed,event],timing=[...base,...stageTimingRows(placed,cfg)];if(plannerTimingChecks(timing,event,meta.rule).checks.length)continue;
       // Partial price failures may be resolved by an earlier type placed later in search.
@@ -1252,10 +1271,10 @@ arrangeFullRange=function(rows,types,config,start,end,options={}){
   // Removing a failed stage can change a later cap. Recheck until the retained
   // set is stable, so a rejected supporting price never produces a false pass.
   while(accepted.length){const evaluated=evaluateStages(base,accepted,cfg),ok=new Set(evaluated.filter(event=>event.ok).map(event=>event.id)),next=accepted.filter(event=>ok.has(event.id));if(next.length===accepted.length)break;accepted=next;}
-  const used=new Set(accepted.map(event=>event.ruleId)),referenceSatisfied=hasReference&&!fixed.length&&!projectReference(base,accepted,cfg,start,end).risks.length;
-  const omitted=metas.filter(meta=>!used.has(meta.id)&&!(meta.id==='reference-price'&&referenceSatisfied)).map(meta=>{
-    const samples=meta.domain.map(date=>{const event=make(meta,date,meta.min),placed=accepted.filter(other=>!overlap(event,[other]));return evaluateStages(base,[...placed,event],cfg).find(item=>item.id===event.id);}),representative=samples.sort((a,b)=>a.checks.length-b.checks.length)[0];
-    const checks=representative?.checks||['当前区间没有满足日期、时长及活动间隔的可用位置'];return {ruleId:meta.id,name:meta.rule.name,kind:limited?'search-limit':'constraint',concise:limited?'搜索达到上限，请调整后重试':checks[0],reason:checks.join('；'),action:'可修改价格、日期或前序计划后重新生成。',checks,evidence:[],draft:representative||null,cap:representative?.cap??null};
+  const used=new Set(accepted.map(event=>event.ruleId)),failedReference=fixedSlots.filter(slot=>!accepted.some(event=>event.id===slot.id)),referenceSatisfied=hasReference&&!fixedSlots.length&&!projectReference(base,accepted,cfg,start,end).risks.length;
+  const omitted=metas.filter(meta=>(!used.has(meta.id)||meta.id===referenceId&&failedReference.length)&&!(meta.id===referenceId&&referenceSatisfied)).map(meta=>{
+    const drafts=meta.id===referenceId&&failedReference.length?failedReference:meta.domain.map(date=>make(meta,date,meta.min)),samples=drafts.map(event=>{const placed=accepted.filter(other=>other.start>event.end||other.end<event.start);return evaluateStages(base,[...placed,event],cfg).find(item=>item.id===event.id);}),representative=samples.sort((a,b)=>a.checks.length-b.checks.length)[0];
+    const checks=representative?.checks||['当前区间没有满足日期、时长及活动间隔的可用位置'],maintenance=meta.id===referenceId&&failedReference.length,dates=maintenance?failedReference.map(event=>dateText(event.start)+(event.end===event.start?'':' — '+dateText(event.end))).join('、'):'',reason=maintenance?'需补 '+dates+'；券后价 '+money(parseMoney(prices[referenceId]))+'，当前上限 '+money(representative?.cap)+'；'+checks.join('；'):checks.join('；'),action=maintenance?'这些日期已为补参考价保留，未被其他活动占用。请将券后价调整到有效上限内，或手动切换为直接挂参考价后重新生成。':'可修改价格、日期或前序计划后重新生成。';return {ruleId:meta.id,name:meta.rule.name,kind:maintenance?'reference-maintenance':limited?'search-limit':'constraint',concise:maintenance?'刷参考价未完成':limited?'搜索达到上限，请调整后重试':checks[0],reason,action,checks,evidence:[],draft:representative||null,cap:representative?.cap??null};
   });
   return {events:accepted,omitted,searchLimited:limited,selectedTypes:metas.length,scheduledTypes:used.size+(referenceSatisfied&&!used.has('reference-price')?1:0),...rangeCoverage(accepted,start,end)};
 };
@@ -1514,7 +1533,7 @@ function renderReference(){
   $('pw-reference-scope').value=forecast?'with-plans':'actual';
   if(document.activeElement!==$('pw-list-price'))$('pw-list-price').value=state.listPrice;
   $('pw-reference-window').textContent=dateText(addDays(s.anchor,-89))+' – '+dateText(s.anchor);
-  $('pw-reference-count-rule').innerHTML=(forecast?'实际或计划价格等于设置价':'实际成交价等于设置价')+'<br>同一日期只计一次';
+  $('pw-reference-count-rule').innerHTML=(forecast?'实际＋计划':'实际记录')+'：Coupon 按挂价匹配 List Price<br>其他记录按成交价匹配；同日只计一次';
   const reached=s.matches.length>=9;
   const resultStatus=forecast?(reached?'按计划预测可达到设置天数':`按计划预测还差 ${9-s.matches.length} 天`):(reached?'已达到设置天数':`还差 ${9-s.matches.length} 天`);
   $('pw-reference-result').innerHTML=`<strong class="pw-days-value">${s.matches.length}</strong><span class="pw-days-unit">天 / 目标9天${forecast?' · 预测':''}</span><span class="pw-day-status ${!forecast&&reached?'pw-good':'pw-warn'}">${resultStatus}</span>${forecast?`<span class="pw-small pw-reference-breakdown">实际匹配 ${s.actualMatches.length} 天 ＋ 计划匹配 ${s.planMatches.length} 天</span>`:''}`;
@@ -1526,8 +1545,8 @@ function renderReference(){
   $('pw-reference-conflicts').hidden=!s.conflicts.length;
   $('pw-reference-conflicts').textContent=s.conflicts.length?'同日价格冲突，暂不计入：'+s.conflicts.map(dateShort).join('、'):'';
   const byDate=new Map(s.days.map(r=>[r.date,r]));const hits=new Set(s.matches.map(r=>r.date));
-  $('pw-day-grid').innerHTML=Array.from({length:90},(_,i)=>{const d=addDays(s.anchor,-89+i),r=byDate.get(d),description=r?statusLabels[r.status]+' '+money(r.price)+' '+r.type:forecast?'无有效实际或计划记录':'无有效记录';return`<button type="button" class="pw-day-tile cursor-interaction ${r?.status==='plan'?'plan ':''}${hits.has(d)?'hit':r?'':'missing'} ${selectedDay===d?'selected':''}" data-day="${d}" data-tooltip="${d} ${escapeHtml(description)}" aria-label="${d} ${hits.has(d)?'匹配设置价 ':''}${escapeHtml(description)}">${dateShort(d)}</button>`;}).join('');
-  if(selectedDay){const r=byDate.get(selectedDay);$('pw-day-selection').textContent=`${dateText(selectedDay)} · ${r?statusLabels[r.status]+' '+money(r.price)+' · '+r.type+(hits.has(selectedDay)?' · 匹配设置价':'')+(r.status==='plan'?' · 尚未落实':''):forecast?'无有效实际或计划记录':'无有效实际记录，计划不计入当前范围'}`;}
+  $('pw-day-grid').innerHTML=Array.from({length:90},(_,i)=>{const d=addDays(s.anchor,-89+i),r=byDate.get(d),description=r?statusLabels[r.status]+' '+referenceDayPriceText(r)+' '+r.type:forecast?'无有效实际或计划记录':'无有效记录';return`<button type="button" class="pw-day-tile cursor-interaction ${r?.status==='plan'?'plan ':''}${hits.has(d)?'hit':r?'':'missing'} ${selectedDay===d?'selected':''}" data-day="${d}" data-tooltip="${d} ${escapeHtml(description)}" aria-label="${d} ${hits.has(d)?'匹配设置价 ':''}${escapeHtml(description)}">${dateShort(d)}</button>`;}).join('');
+  if(selectedDay){const r=byDate.get(selectedDay);$('pw-day-selection').textContent=`${dateText(selectedDay)} · ${r?statusLabels[r.status]+' '+referenceDayPriceText(r)+' · '+r.type+(hits.has(selectedDay)?' · 匹配设置价':'')+(r.status==='plan'?' · 尚未落实':''):forecast?'无有效实际或计划记录':'无有效实际记录，计划不计入当前范围'}`;}
   else $('pw-day-selection').textContent=`${dateText(addDays(s.anchor,-89))} 开始，按日期从左到右排列；点击查看记录。`;
   $('pw-match-count').textContent=forecast?`共 ${s.matches.length} 天 · 实际 ${s.actualMatches.length} 天 / 计划 ${s.planMatches.length} 天`:`共 ${s.matches.length} 个实际日期，已按日期去重`;
   $('pw-matches').innerHTML=s.matches.length?`<div class="pw-matches">${s.matches.map(r=>`<button type="button" class="pw-match cursor-interaction ${r.status==='plan'?'plan':''}" data-day="${r.date}">${dateText(r.date)} <span>${statusLabels[r.status]} · ${escapeHtml(r.type)}</span></button>`).join('')}</div>`:`<div class="pw-empty">此窗口没有匹配设置价的${forecast?'实际或计划':'实际'}记录。</div>`;
@@ -3036,7 +3055,7 @@ const referenceOriginalAdvice=renderPriceAdvice;
 renderPriceAdvice=function(){
   referenceOriginalAdvice();
   const scope=referenceDetection(),rows=focusRows(),config=plannerConfig(),start=scope.anchor>=TODAY?addDays(scope.anchor,1):addDays(TODAY,1),end=addDays(start,89);
-  const plans=scope.includePlans?rows.filter(row=>recordStatus(row)==='plan').map(row=>({id:row.id,start:row.date,end:row.date,price:row.price,ruleId:referenceEqual(row.price,state.listPrice)?'reference-price':'regular-price',selected:true})):[];
+  const plans=scope.includePlans?rows.filter(row=>recordStatus(row)==='plan').map(row=>({id:row.id,start:row.date,end:row.date,price:row.price,_referenceRecordPrice:referenceRecordPrice(row),ruleId:referenceEqual(referenceRecordPrice(row),state.listPrice)?'reference-price':'regular-price',selected:true})):[];
   const forecast=projectReference(rows,plans,config,start,end);
   const advice=$('pw-price-advice');if(advice?.hidden){advice.hidden=false;$('pw-price-advice-body').textContent='锚点已达到9天，仍需检查后续记录滚出窗口后的情况。';}
   let panel=$('pw-reference-followup');if(!panel){panel=document.createElement('div');panel.id='pw-reference-followup';advice?.append(panel);if(!panel.isConnected)$('pw-reference')?.append(panel);}
@@ -3240,14 +3259,14 @@ phaseFindDate=function(source,history,config,others,baseline){
   }return {message:'从该日期起一年内未找到保持当前价格、天数和其他安排的可行日期。'};
 };
 renderPriceAdvice=function(){
-  const scope=referenceDetection(),rows=focusRows(),config={...plannerConfig(),simStart:null,simEnd:null,ignoreSavedPlans:!scope.includePlans},source=scope.includePlans?rows:rows.filter(row=>recordStatus(row)==='actual'),start=scope.anchor>=TODAY?addDays(scope.anchor,1):addDays(TODAY,1),end=addDays(start,89),plans=scope.includePlans?simulationBaseRows(source,config).filter(row=>row._simSource==='plan').map(row=>({id:row.id,start:row.date,end:row.date,price:row.price,ruleId:referenceEqual(row.price,state.listPrice)?'reference-price':'regular-price',selected:true})):[];
+  const scope=referenceDetection(),rows=focusRows(),config={...plannerConfig(),simStart:null,simEnd:null,ignoreSavedPlans:!scope.includePlans},source=scope.includePlans?rows:rows.filter(row=>recordStatus(row)==='actual'),start=scope.anchor>=TODAY?addDays(scope.anchor,1):addDays(TODAY,1),end=addDays(start,89),plans=scope.includePlans?simulationBaseRows(source,config).filter(row=>row._simSource==='plan').map(row=>({id:row.id,start:row.date,end:row.date,price:row.price,_referenceRecordPrice:referenceRecordPrice(row),ruleId:referenceEqual(referenceRecordPrice(row),state.listPrice)?'reference-price':'regular-price',selected:true})):[];
   const blocked=source.filter(row=>recordStatus(row)==='plan'&&isPromotion(row)).map(row=>row.date),reservations=referenceReservations(source,{...config,referencePlans:plans,blockedReferenceDates:blocked,reserveFrom:addDays(TODAY,1)},start,end),after=projectReference(source,reservations,config,start,end),before=projectReference(source,[],config,start,end),count=reservations.reduce((sum,event)=>sum+daysBetween(event.start,event.end)+1,0),panel=$('pw-price-advice');
   panel.hidden=false;panel.querySelector('h2,h3')?.replaceChildren(document.createTextNode('补参考价建议'));
   const subtitle=panel.querySelector('.pw-panel-head .pw-small');if(subtitle)subtitle.textContent='';
   let main=parseMoney(state.listPrice)===null?'<p>请先设置 List Price。</p>':count?`<p class="pw-sim-maintain-title">将以下日期安排为 <strong>${money(state.listPrice)}</strong>，共补 <strong>${count} 天</strong></p><div class="pw-sim-maintain-dates">${reservations.map(event=>`<span><b>${dateText(event.start)}${event.start===event.end?'':' — '+dateText(event.end)}</b><small>${daysBetween(event.start,event.end)+1}天</small></span>`).join('')}</div>`:`<p class="pw-sim-maintain-title">现有${scope.includePlans?'实际与计划':'实际记录'}在后续90天预计无需新增参考价日期。</p>`;
   if(before.risks.length)main+=`<p class="pw-small">${dateText(before.risks[0].start)} 起可能不足；${count?'已避开现有促销日期。':'请检查已安排的促销区间。'}</p>`;
   if(after.risks.length)main+=`<p class="pw-warn">${after.recovery?`最早 ${dateText(after.recovery)} 收盘后预计补足；此前仍有缺口。`:`按建议安排后，${dateText(after.risks[0].start)} 起仍有不足，请提前调整促销或补价日期。`}</p>`;
-  main+=`<details class="pw-sim-maintain-detail"><summary>查看预测依据</summary><p>预测 ${dateText(start)} — ${dateText(end)}；${scope.includePlans?'包含已保存计划':'仅使用已有实际记录'}。每天往前90天内需有9个价格等于 ${money(state.listPrice)} 的日期。建议未写入记录。</p>${before.risks.map(period=>`<p>${dateText(period.start)} — ${dateText(period.end)} 可能不足。</p>`).join('')}</details>`;
+  main+=`<details class="pw-sim-maintain-detail"><summary>查看预测依据</summary><p>预测 ${dateText(start)} — ${dateText(end)}；${scope.includePlans?'包含已保存计划':'仅使用已有实际记录'}。每天往前90天内需有9个参考价匹配日期；Coupon 按挂价匹配 ${money(state.listPrice)}，其他记录按成交价匹配。建议未写入记录。</p>${before.risks.map(period=>`<p>${dateText(period.start)} — ${dateText(period.end)} 可能不足。</p>`).join('')}</details>`;
   $('pw-price-advice-body').innerHTML=main;panel.querySelector('#pw-reference-followup')?.remove();
 };
 const simRawEditRule=editRule,simRawSaveRule=saveRule;
@@ -3574,7 +3593,7 @@ renderProposalTable=function(){referenceMethodsRowsRender();syncReferenceMethods
 const referenceMethodsMessage=rangeUpdateMessage;
 rangeUpdateMessage=function(events){return referenceMethodsMessage(events);};
 const referenceMethodsConditions=simConditionItems;
-simConditionItems=function(event){const items=referenceMethodsConditions(event),mode=referenceIdMethod(event.ruleId);if(mode&&mode!=='direct'&&event.referenceHealth?.risk)items.push({kind:'progress',code:'reference-method',text:'挂价与优惠后成交价分开记录；优惠后成交价不等于 List Price 时，不自动计入9天参考价记录。'});return items;};
+simConditionItems=function(event){const items=referenceMethodsConditions(event),mode=referenceIdMethod(event.ruleId);if(mode&&mode!=='direct'&&event.referenceHealth?.risk)items.push({kind:'progress',code:'reference-method',text:mode==='coupon'?'挂 Coupon 按挂价匹配 List Price 计入参考价天数；券后成交价保留用于价格计算。':'挂 CODE 的挂价与成交价分开记录；当前参考价天数仍按其成交价匹配 List Price。'});return items;};
 const referenceMethodsBasis=plannerPriceBasis;
 plannerPriceBasis=function(event){const mode=referenceIdMethod(event.ruleId);return (mode&&mode!=='direct'?`<p class="pw-reference-method-basis"><b>${escapeHtml(REFERENCE_TYPES[mode])}</b> · 挂价 ${money(parseMoney(state.listPrice))} · 优惠后成交价 <b>${money(event.price)}</b>${mode==='coupon'?' · 沿用价格计算器 Coupon 规则':' · 手填价格，无额外折扣规则'}</p>`:'')+referenceMethodsBasis(event);};
 const referenceMethodsRecordsRender=renderRecords;
@@ -3648,6 +3667,13 @@ renderMetrics=function(){
 const wasPolicyOriginalBasis=plannerPriceBasis;
 plannerPriceBasis=function(event){const policy=event.wasPolicy;return (policy&&parseMoney(event.was)===null?`<p class="pw-small pw-was-policy-basis">Was：${policy.rows.length}天纳入，排除${policy.alwaysExcluded.length+policy.promotionExcluded.length}天；${policy.includePromotions?'低价超过45天，纳入普通促销':'普通促销排除'}；旺季／特殊促销始终排除。</p>`:'')+wasPolicyOriginalBasis(event);};
 calculatorExclusionNote=function(){return 'D/E 排除黑五、会员日／秋促。Was 默认排除促销；挂价低于平销价超过45/90天时纳入普通促销，旺季及特殊促销始终排除。';};
+
+const couponReferenceRangeMessage=rangeUpdateMessage;
+rangeUpdateMessage=function(events){
+  couponReferenceRangeMessage(events);if(state.plannerMode==='manual')return;
+  const message=$('pw-p-message'),item=rangeCurrentAdvice().find(item=>item.ruleId==='reference-coupon');
+  if(message&&item){message.textContent+=' 刷参考价（挂 Coupon）未完成：'+item.reason+' '+item.action;message.classList.add('pw-warn');}
+};
 
 renderAll();root.hidden=false;document.getElementById('pw-boot').hidden=true;renderSyncStatus();setSaveStatus(keepLocalView?'已载入本机保存的数据':online.mode==='offline'?'离线缓存数据':'共享CSV已载入');
 if(globalThis.ResizeObserver){let last=0;new ResizeObserver(entries=>{const width=entries[0].contentRect.width;if(Math.abs(width-last)>1){last=width;renderChart();}}).observe($('pw-chart'));}
