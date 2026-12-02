@@ -114,6 +114,11 @@
 @media(max-width:360px){#ad600s-price-workspace .pw-import-mapping{grid-template-columns:minmax(0,1fr)}}
 @media(pointer:coarse){#ad600s-price-workspace textarea{font-size:18px}}
 @media(max-width:620px){#ad600s-price-workspace .pw-import-controls{align-items:stretch}#ad600s-price-workspace .pw-import-controls .pw-import-file-label{width:100%}#ad600s-price-workspace .pw-import-file-label input[type=file]{width:100%}}
+#ad600s-price-workspace .pw-reference-coupon{display:flex;align-items:center;gap:5px;margin-top:6px;font-size:12px;line-height:1.4;color:var(--pw-muted);white-space:nowrap;font-weight:400}
+#ad600s-price-workspace .pw-reference-coupon input{width:13px;height:13px;min-width:13px;min-height:13px;margin:0;accent-color:var(--pw-blue)}
+#ad600s-price-workspace .pw-reference-coupon[hidden]{display:none}
+#ad600s-price-workspace #pw-products-dialog [data-product-field="regularPrice"]{min-width:116px;width:116px}
+
 </style>
 <script>
 (async () => {
@@ -3330,6 +3335,81 @@ conditionCheckText=function(check,event){
   if(check.startsWith('区间包含实际记录'))return `所选日期已有实际记录${event.actualDates?.length?'：'+event.actualDates.slice(0,4).map(dateText).join('、')+(event.actualDates.length>4?'等'+event.actualDates.length+'天':''):''}；这些日期不能被方案覆盖，请选择尚未落实的计划日期。`;
   return draftBaseCheckText(check,event);
 };
+
+// Defaults are applied on explicit record creation/type changes, never by rewriting history.
+for(const [asin,product] of Object.entries(state.products||{}))if(parseMoney(product.regularPrice)!==null)(blockPlannerDrafts[asin]||={}).regular=String(product.regularPrice);
+function recordDefaultPrices(asin){
+  const product=state.products?.[asin]||{},draft=blockPlannerDrafts[asin];
+  const live=asin===state.activeAsin&&blockPlannerAsin===asin?parseMoney($('pw-p-regular')?.value):null;
+  const latest=allRows().filter(row=>rowAsin(row)===asin&&activityIdentity(row)==='平销'&&parseMoney(row.price)!==null).sort((a,b)=>b.date.localeCompare(a.date))[0];
+  return {price:parseMoney(product.regularPrice)??live??parseMoney(draft?.regular)??parseMoney(latest?.price),list:parseMoney(asin===state.activeAsin?state.listPrice:state.productSettings?.[asin]?.listPrice)};
+}
+const recordCouponText='挂coupon成交';
+function recordHasCoupon(note){return /挂\s*coupon\s*成交/i.test(recordNoteParts(note).detail);}
+function recordCouponDetail(detail,enabled){
+  if(enabled)return /挂\s*coupon\s*成交/i.test(detail)?detail:[detail,recordCouponText].filter(Boolean).join('；');
+  return detail.replace(/(?:[；;]\s*)?挂\s*coupon\s*成交\s*(?:[；;]\s*)?/ig,'；').replace(/^[；;\s]+|[；;\s]+$/g,'');
+}
+function recordCouponControl(id,checked,disabled,editor=false){return `<label class="pw-reference-coupon"><input type="checkbox" ${editor?'id="pw-edit-reference-coupon"':`data-reference-coupon="${escapeHtml(id)}"`} ${checked?'checked':''} ${disabled?'disabled':''}>挂 coupon 成交</label>`;}
+const recordDefaultRender=renderRecords;
+renderRecords=function(){
+  recordDefaultRender();const rows=new Map(allRows().map(row=>[row.id,row])),byAsin=new Map();
+  for(const tr of $('pw-records').querySelectorAll('tr[data-record]')){
+    const row=rows.get(tr.dataset.record);if(!row)continue;const asin=rowAsin(row);if(!byAsin.has(asin))byAsin.set(asin,recordDefaultPrices(asin));const defaults=byAsin.get(asin);
+    for(const field of ['price','list']){const input=tr.querySelector(`[data-record-field="${field}"]`);if(input&&parseMoney(input.value)===null&&defaults[field]!==null){input.placeholder=defaults[field].toFixed(2);input.title=`默认${field==='price'?'平销价':'挂价'} ${money(defaults[field])}，可直接填写修改；已有记录留空时不自动改写。`;}}
+    if(activityIdentity(row)==='刷参考价'){
+      const note=tr.querySelector('[data-record-field="note"]');if(note&&!tr.querySelector('[data-reference-coupon]'))note.insertAdjacentHTML('afterend',recordCouponControl(row.id,recordHasCoupon(row.note),!maintenance||publishing));
+    }
+  }
+};
+function recordEditorDefaults(force=false){
+  const asin=$('pw-edit-asin')?.value.trim().toUpperCase();if(!validAsin(asin))return;
+  const defaults=recordDefaultPrices(asin);
+  for(const field of ['price','list']){const input=$('pw-edit-'+field);if(!input||input.dataset.defaultManual==='1')continue;if(force||input.value===''){input.value=defaults[field]===null?'':defaults[field].toFixed(2);input.dataset.fromRecordDefault='1';}}
+}
+function recordEditorCoupon(){
+  const note=$('pw-edit-note');if(!note)return;
+  let input=$('pw-edit-reference-coupon');
+  if(!input){note.closest('label').insertAdjacentHTML('afterend','<div class="pw-span2 pw-record-coupon-editor">'+recordCouponControl('',recordHasCoupon(note.value),!maintenance||publishing,true)+'</div>');input=$('pw-edit-reference-coupon');}
+  input.closest('.pw-record-coupon-editor').hidden=$('pw-edit-type').value!=='刷参考价';input.checked=recordHasCoupon(note.value);
+}
+const recordDefaultEditor=openEditor;
+openEditor=function(id){recordDefaultEditor(id);if(!id)recordEditorDefaults(true);recordEditorCoupon();};
+const recordDefaultBatch=batchRecordChanges;
+batchRecordChanges=function(rows,ids,asin,changes,today=TODAY){
+  const patches=recordDefaultBatch(rows,ids,asin,changes,today);
+  if(changes.type==='刷参考价'){const defaults=recordDefaultPrices(asin),byId=new Map(rows.map(row=>[row.id,row]));for(const item of patches){const row=byId.get(item.id);for(const field of ['price','list'])if(!Object.hasOwn(item.patch,field)&&parseMoney(row[field])===null&&defaults[field]!==null)item.patch[field]=defaults[field];}}
+  return patches;
+};
+// The existing product object is already included in GitHub settings, local saves and backups.
+const recordDefaultProducts=renderProducts;
+renderProducts=function(){
+  recordDefaultProducts();const table=$('pw-products-dialog').querySelector('table');if(!table)return;
+  table.querySelector('thead tr').children[2].insertAdjacentHTML('afterend','<th>平销价 $</th>');
+  for(const tr of table.querySelectorAll('tbody tr')){const asin=tr.querySelector('[data-product]')?.dataset.product;if(!asin)continue;const value=parseMoney(state.products?.[asin]?.regularPrice);tr.children[2].insertAdjacentHTML('afterend',`<td><input type="number" min="0.01" step="0.01" data-product="${asin}" data-product-field="regularPrice" aria-label="${asin} 平销价" value="${value===null?'':value.toFixed(2)}" placeholder="默认使用最近平销价" ${!maintenance||publishing?'disabled':''}></td>`);}
+};
+root.addEventListener('input',event=>{
+  const target=event.target;
+  if(/^pw-edit-(price|list)$/.test(target.id))target.dataset.defaultManual='1';
+  if(target.id==='pw-edit-note')recordEditorCoupon();
+  if(target.id==='pw-p-regular'&&maintenance&&!publishing){const price=parseMoney(target.value);if(target.value===''||price!==null){state.products[state.activeAsin]||={asin:state.activeAsin};state.products[state.activeAsin].regularPrice=price;persist('保存平销默认价');}}
+},true);
+document.addEventListener('change',event=>{
+  const target=event.target;if(!root.contains(target))return;
+  if(target.dataset.productField==='regularPrice'){
+    event.stopImmediatePropagation();if(!canEdit())return;const price=parseMoney(target.value);if(target.value!==''&&price===null){target.setCustomValidity('请输入大于0的平销价');target.reportValidity();return;}target.setCustomValidity('');const asin=target.dataset.product;state.products[asin].regularPrice=price;(blockPlannerDrafts[asin]||={}).regular=price===null?'':String(price);if(asin===state.activeAsin&&$('pw-p-regular'))$('pw-p-regular').value=price===null?'':String(price);persist('修改ASIN平销默认价');renderAll();return;
+  }
+  if(target.dataset.referenceCoupon){
+    event.stopImmediatePropagation();if(!canEdit())return;const row=allRows().find(row=>row.id===target.dataset.referenceCoupon);if(!row||activityIdentity(row)!=='刷参考价')return;
+    const parts=recordNoteParts(row.note),detail=recordCouponDetail(parts.detail,target.checked);if(detail.length>200){target.checked=!target.checked;alertMessage('补充说明不能超过200字。');return;}
+    updateRecord(row.id,'note',recordNoteText(recordStatus(row),detail));renderRecords();refreshValues();persist('更新参考价成交说明');return;
+  }
+  if(target.id==='pw-edit-reference-coupon'){
+    event.stopImmediatePropagation();const note=$('pw-edit-note'),detail=recordCouponDetail(note.value,target.checked);if(detail.length>200){target.checked=!target.checked;alertMessage('补充说明不能超过200字。');return;}note.value=detail;return;
+  }
+  if(target.id==='pw-edit-asin'&&!editorId)recordEditorDefaults(true);
+  if(target.id==='pw-edit-type'){recordEditorCoupon();if(target.value==='刷参考价')recordEditorDefaults(false);}
+},true);
 
 renderAll();root.hidden=false;document.getElementById('pw-boot').hidden=true;renderSyncStatus();setSaveStatus(keepLocalView?'已载入本机保存的数据':online.mode==='offline'?'离线缓存数据':'共享CSV已载入');
 if(globalThis.ResizeObserver){let last=0;new ResizeObserver(entries=>{const width=entries[0].contentRect.width;if(Math.abs(width-last)>1){last=width;renderChart();}}).observe($('pw-chart'));}
