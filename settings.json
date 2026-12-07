@@ -60,7 +60,9 @@
         "leadHours": 24,
         "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
         "updatedAt": "2026-11-27",
-        "year": null
+        "year": null,
+        "sameWeekBan": true,
+        "submissionRevision": 20261201
       },
       {
         "id": "ped",
@@ -92,7 +94,9 @@
         "leadHours": 6,
         "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
         "updatedAt": "2026-11-27",
-        "year": null
+        "year": null,
+        "maxAdvanceDays": 60,
+        "submissionRevision": 20261201
       },
       {
         "id": "prime-bd",
@@ -134,7 +138,9 @@
         "leadHours": 24,
         "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
         "updatedAt": "2026-11-27",
-        "year": 2026
+        "year": 2026,
+        "sameWeekBan": true,
+        "submissionRevision": 20261201
       },
       {
         "id": "prime-ped",
@@ -164,8 +170,8 @@
           },
           {
             "id": "AC",
-            "label": "非Prime价格的8折",
-            "formula": "G*0.8"
+            "label": "非Prime价格的95%",
+            "formula": "G*0.95"
           }
         ],
         "result": "MIN(Y:AC)",
@@ -176,7 +182,10 @@
         "leadHours": 6,
         "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
         "updatedAt": "2026-11-27",
-        "year": 2026
+        "year": 2026,
+        "primeGRevision": 20261201,
+        "maxAdvanceDays": 60,
+        "submissionRevision": 20261201
       },
       {
         "id": "bf-bd",
@@ -213,7 +222,9 @@
         "leadHours": 24,
         "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
         "updatedAt": "2026-11-27",
-        "year": 2026
+        "year": 2026,
+        "sameWeekBan": true,
+        "submissionRevision": 20261201
       },
       {
         "id": "bf-ped",
@@ -250,7 +261,9 @@
         "leadHours": 6,
         "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
         "updatedAt": "2026-11-27",
-        "year": 2026
+        "year": 2026,
+        "maxAdvanceDays": 60,
+        "submissionRevision": 20261201
       },
       {
         "id": "bf-ld",
@@ -284,10 +297,13 @@
         "minHours": 4,
         "maxHours": 12,
         "cooldown": 7,
-        "leadHours": 6,
+        "leadHours": 0,
         "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
         "updatedAt": "2026-11-27",
-        "year": 2026
+        "year": 2026,
+        "sameWeekBan": true,
+        "submissionRevision": 20261201,
+        "ldReminderRevision": 20261202
       },
       {
         "id": "coupon",
@@ -309,12 +325,14 @@
         "result": "MIN(AY,AZ)",
         "activity": "COUPON",
         "minDays": 1,
-        "maxDays": 90,
+        "maxDays": 30,
         "cooldown": 0,
-        "leadHours": 6,
+        "leadHours": 0,
         "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
         "updatedAt": "2026-11-27",
-        "year": null
+        "year": null,
+        "activationHours": "4—6",
+        "submissionRevision": 20261201
       },
       {
         "id": "ld",
@@ -338,10 +356,13 @@
         "minHours": 4,
         "maxHours": 12,
         "cooldown": 7,
-        "leadHours": 6,
+        "leadHours": 0,
         "source": "Amazon美国站促销活动官方政策汇总_20261127.xlsx · 价格计算器",
         "updatedAt": "2026-11-27",
-        "year": null
+        "year": null,
+        "sameWeekBan": true,
+        "submissionRevision": 20261201,
+        "ldReminderRevision": 20261202
       }
     ],
     "extraInputs": [],
