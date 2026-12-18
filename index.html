@@ -924,19 +924,24 @@ function findImportHeader(matrix){
   if(!matrix.length)throw Error('请先上传文件或粘贴包含列名的数据。');
   return{headers:matrix[0].map(v=>String(v??'')),rows:matrix.slice(1),mapping:detectImportMapping(matrix[0])};
 }
-function normalizeImportDate(value,date1904=false){
+ function importZone(site){return ({US:'America/Los_Angeles',CA:'America/Los_Angeles',UK:'Europe/London',DE:'Europe/Berlin',ES:'Europe/Madrid',FR:'Europe/Paris',IT:'Europe/Rome'}[String(site||'US').toUpperCase()]||'America/Los_Angeles');}
+ function importBusinessDay(iso,site){return new Intl.DateTimeFormat('en-CA',{timeZone:importZone(site),year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(iso));}
+ function normalizeImportDate(value,date1904=false,site='US',forceTime=false){
   if(typeof value==='number'||/^\d{5}(?:\.\d+)?$/.test(String(value).trim())){
     const serial=Number(value);
     if(serial<1||serial>100000)return null;
     const iso=new Date(Date.parse(date1904?'1904-01-01T00:00:00Z':'1899-12-30T00:00:00Z')+Math.round(serial*86400000)).toISOString();
-    return{date:iso.slice(0,10),stamp:iso.slice(0,19),hasTime:Math.abs(serial-Math.floor(serial))>1e-8};
+     const hasTime=forceTime||Math.abs(serial-Math.floor(serial))>1e-8,stamp=hasTime?new Date(Date.parse(iso)-8*3600000).toISOString():iso;
+     return{date:hasTime?importBusinessDay(stamp,site):iso.slice(0,10),stamp:hasTime?stamp:iso.slice(0,19),hasTime};
   }
   const match=String(value??'').trim().match(/^(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})(?:日)?(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/);
   if(!match)return null;
-  const [year,month,day]=match.slice(1,4),date=[year,month.padStart(2,'0'),day.padStart(2,'0')].join('-');
+   const [year,month,day]=match.slice(1,4),date=[year,month.padStart(2,'0'),day.padStart(2,'0')].join('-');
   const time=match.slice(4,7).map(v=>(v||'0').padStart(2,'0')).join(':');
   if(!validDate(date)||Number(match[4]||0)>23||Number(match[5]||0)>59||Number(match[6]||0)>59)return null;
-  return{date,stamp:date+'T'+time,hasTime:match[4]!==undefined};
+   if(match[4]===undefined&&!forceTime)return{date,stamp:date+'T00:00:00',hasTime:false};
+   const raw=String(value).trim(),zone=raw.match(/(Z|[+-]\d{2}:?\d{2})$/)?.[1]||'+08:00',stamp=new Date(`${date}T${time}${zone}`).toISOString();
+   return{date:importBusinessDay(stamp,site),stamp,hasTime:true};
 }
 function prepareImport(table,existing,options={}){
   const mapping=options.mapping||table.mapping,today=options.today||TODAY;
@@ -946,15 +951,16 @@ function prepareImport(table,existing,options={}){
   for(let i=0;i<table.rows.length;i++){
     const cells=table.rows[i],line=i+2;
     if(!cells.some(v=>String(v??'').trim()))continue;
-    const asin=String(get(cells,'asin')||options.asin||DEFAULT_ASIN).trim().toUpperCase(),site=String(get(cells,'site')||'US').trim().toUpperCase();
+     const asin=String(get(cells,'asin')||options.asin||DEFAULT_ASIN).trim().toUpperCase(),site=String(get(cells,'site')||state.products?.[asin]?.site||'US').trim().toUpperCase();
     if(!validAsin(asin)){issues.push({line,message:'ASIN需为10位字母数字；无ASIN列时请填写导入归属ASIN'});continue;}
-    if(!['US','美国','美国站','USA'].includes(site)){skipped.push({line,message:'当前仅支持美国站USD'});continue;}
-    const date=normalizeImportDate(get(cells,'date'),options.date1904);
+     const siteCode=({'美国':'US','美国站':'US','USA':'US','加拿大':'CA','英国':'UK','德国':'DE','西班牙':'ES','法国':'FR','意大利':'IT'})[site]||site;
+     if(!['US','CA','UK','DE','ES','FR','IT'].includes(siteCode)){skipped.push({line,message:'站点代码无效，请使用 US / CA / UK / DE / ES / FR / IT'});continue;}
+     const date=normalizeImportDate(get(cells,'date'),options.date1904,siteCode,/抓取时间|采集时间|timestamp/i.test(table.headers?.[mapping.date]||''));
     const rawPrice=get(cells,'price'),price=parseMoney(rawPrice);
     if(!date){issues.push({line,message:'日期或抓取时间无效'});continue;}
     if(String(rawPrice??'').trim()===''){skipped.push({line,message:date.date+' 抓取价格为空，跳过且不补零'});continue;}
     if(price===null){issues.push({line,message:'成交价须为大于0的数字'});continue;}
-    const explicit=String(get(cells,'status')??'').trim(),rowStatus=/^(实际|actual)$/i.test(explicit)?'actual':/^(计划|plan)$/i.test(explicit)?'plan':options.importStatus;if(explicit&&!/^(实际|actual|计划|plan)$/i.test(explicit)){issues.push({line,message:'状态只能为实际或计划'});continue;}if(rowStatus==='actual'&&date.date>today){issues.push({line,message:'未来日期不能标为实际'});continue;}const patch={asin,date:date.date,price,sourceTime:date.stamp};
+     const siteToday=new Intl.DateTimeFormat('en-CA',{timeZone:importZone(siteCode),year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),explicit=String(get(cells,'status')??'').trim(),rowStatus=/^(实际|actual)$/i.test(explicit)?'actual':/^(计划|plan)$/i.test(explicit)?'plan':options.importStatus;if(explicit&&!/^(实际|actual|计划|plan)$/i.test(explicit)){issues.push({line,message:'状态只能为实际或计划'});continue;}if(rowStatus==='actual'&&date.date>siteToday){issues.push({line,message:'未来站点日期不能标为实际'});continue;}const patch={asin,date:date.date,price,sourceTime:date.stamp,site:siteCode};
     let bad=false;
     for(const field of ['list','eventPrice','offerPrice','listPrice'])if(mapping[field]>=0){
       const value=get(cells,field),blank=String(value??'').trim()==='';
@@ -966,6 +972,8 @@ function prepareImport(table,existing,options={}){
     if(mapping.type>=0&&String(get(cells,'type')??'').trim())patch.type=String(get(cells,'type')).trim();
     else if(mapping.event>=0)patch.type=patch.event||((patch.eventPrice??null)!==null?'促销':'平销');
     else if(rowStatus==='actual'){patch.type='平销';patch.event='';patch.eventPrice=null;}
+    if(mapping.store>=0)patch.store=String(get(cells,'store')??'').trim().slice(0,80);
+    if(patch.type)patch.event=patch.type==='平销'?'':patch.type;
     const note=String(get(cells,'note')??'').trim();if(note)patch.note=note;
     if(['actual','plan'].includes(rowStatus))patch.note=recordNoteText(rowStatus,recordNoteParts(note).detail);
     const status=recordStatus({...patch,note:patch.note||''},today),key=asin+'|'+date.date+'|'+status;
